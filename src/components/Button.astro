@@ -53,8 +53,10 @@ const tagAttrs = isLink
 </Tag>
 
 <style>
-	/* Geometry, in button units (u = --_u). For md (u = 3px), with "GO":
-	   20u tall = 1 outline + 1 rim + 15 face + 2 depth + 1 outline. */
+	/* Geometry is in button units (u = --_u), matched to the reference
+	   "GO" key at md (u = 3px): 32 x 20 units =
+	   1 outline + 1 rim + 15 face + 2 depth + 1 outline (rows),
+	   1 outline + 1 rim + face + 1 rim + 1 outline (columns). */
 	.px-btn {
 		--_u: var(--btn-px-md);
 		--_press: 0; /* 1 while pressed: face drops by the depth */
@@ -62,18 +64,14 @@ const tagAttrs = isLink
 		--_outline: var(--btn-primary-outline);
 		--_rim: var(--btn-primary-rim);
 		--_lip: var(--btn-primary-lip);
-		--_hl: var(--btn-primary-highlight);
 		--_face: var(--btn-primary-face);
 		--_gloss-hi: var(--btn-primary-gloss-hi);
 		--_gloss-lo: var(--btn-primary-gloss-lo);
-		--_gloss-edge: var(--btn-primary-gloss-edge);
 		--_shade: var(--btn-primary-shade);
 		--_fg: var(--btn-primary-fg);
 
-		/* derived lengths */
 		--_depth: calc(var(--btn-depth) * var(--_u));
 		--_drop: calc(var(--_press) * var(--_depth));
-		--_inset: calc(var(--btn-gloss-inset) * var(--_u));
 
 		position: relative;
 		isolation: isolate;
@@ -83,45 +81,56 @@ const tagAttrs = isLink
 		gap: var(--btn-gap);
 		margin: 0;
 		border: 0;
-		/* outline + rim + face rows above the caps / below them + depth + outline */
-		padding: calc((2 + var(--btn-text-top)) * var(--_u)) calc((2 + var(--btn-pad-x)) * var(--_u))
-			calc((var(--btn-text-bottom) + var(--btn-depth) + 1) * var(--_u));
+		/* top: outline + rim + gloss rows; bottom: face rows below the caps + depth + outline */
+		padding:
+			calc((2 + var(--btn-text-top)) * var(--_u))
+			calc((2 + var(--btn-pad-right)) * var(--_u))
+			calc((var(--btn-text-bottom) + var(--btn-depth) + 1) * var(--_u))
+			calc((2 + var(--btn-pad-left)) * var(--_u));
 		color: var(--_fg);
 		font-family: var(--btn-font);
-		font-weight: var(--btn-font-weight);
-		font-size: calc(var(--btn-font-scale) * var(--_u));
-		line-height: 1;
+		font-weight: normal;
+		/* the button font is 8 pixels to the em: one font pixel = one unit */
+		font-size: calc(8 * var(--_u));
+		line-height: calc(var(--btn-cap-units) * var(--_u));
 		text-transform: uppercase;
 		text-decoration: none;
 		cursor: pointer;
 		user-select: none;
 		-webkit-tap-highlight-color: transparent;
 
-		/* layer 1: outline, with 2-step stair corners */
+		/* layer 1: outline, with 45-degree one-unit stair corners */
 		background: var(--_outline);
 		clip-path: polygon(
-			0 calc(3 * var(--_u)), var(--_u) calc(3 * var(--_u)), var(--_u) var(--_u),
+			0 calc(3 * var(--_u)), var(--_u) calc(3 * var(--_u)), var(--_u) calc(2 * var(--_u)),
+			calc(2 * var(--_u)) calc(2 * var(--_u)), calc(2 * var(--_u)) var(--_u),
 			calc(3 * var(--_u)) var(--_u), calc(3 * var(--_u)) 0,
 			calc(100% - 3 * var(--_u)) 0, calc(100% - 3 * var(--_u)) var(--_u),
-			calc(100% - var(--_u)) var(--_u), calc(100% - var(--_u)) calc(3 * var(--_u)),
+			calc(100% - 2 * var(--_u)) var(--_u), calc(100% - 2 * var(--_u)) calc(2 * var(--_u)),
+			calc(100% - var(--_u)) calc(2 * var(--_u)), calc(100% - var(--_u)) calc(3 * var(--_u)),
 			100% calc(3 * var(--_u)),
 			100% calc(100% - 3 * var(--_u)), calc(100% - var(--_u)) calc(100% - 3 * var(--_u)),
-			calc(100% - var(--_u)) calc(100% - var(--_u)), calc(100% - 3 * var(--_u)) calc(100% - var(--_u)),
+			calc(100% - var(--_u)) calc(100% - 2 * var(--_u)), calc(100% - 2 * var(--_u)) calc(100% - 2 * var(--_u)),
+			calc(100% - 2 * var(--_u)) calc(100% - var(--_u)), calc(100% - 3 * var(--_u)) calc(100% - var(--_u)),
 			calc(100% - 3 * var(--_u)) 100%,
 			calc(3 * var(--_u)) 100%, calc(3 * var(--_u)) calc(100% - var(--_u)),
-			var(--_u) calc(100% - var(--_u)), var(--_u) calc(100% - 3 * var(--_u)),
+			calc(2 * var(--_u)) calc(100% - var(--_u)), calc(2 * var(--_u)) calc(100% - 2 * var(--_u)),
+			var(--_u) calc(100% - 2 * var(--_u)), var(--_u) calc(100% - 3 * var(--_u)),
 			0 calc(100% - 3 * var(--_u))
 		);
 	}
 
-	/* layer 2: rim / side bands / depth, with the lip on its last row */
+	/* layer 2: rim (top, sides) and the depth under the face; the depth's
+	   last row is the lip, inset with rim-coloured ends */
 	.px-btn::before {
 		content: '';
 		position: absolute;
 		inset: var(--_u);
 		z-index: -2;
 		background:
-			linear-gradient(var(--_lip), var(--_lip)) left 0 bottom 0 / 100% var(--_u) no-repeat,
+			linear-gradient(var(--_lip), var(--_lip))
+				left calc(var(--btn-lip-inset) * var(--_u)) bottom 0 /
+				calc(100% - 2 * var(--btn-lip-inset) * var(--_u)) var(--_u) no-repeat,
 			var(--_rim);
 		clip-path: polygon(
 			0 calc(2 * var(--_u)), var(--_u) calc(2 * var(--_u)), var(--_u) var(--_u),
@@ -138,8 +147,8 @@ const tagAttrs = isLink
 		);
 	}
 
-	/* layer 3: the face. Gloss band (rounded ends), plain middle,
-	   bottom shade band, and a highlight line down the left. */
+	/* layer 3: the face: two-tone gloss at the top (the lower rows reach
+	   further out), plain middle, darker shade band at the bottom */
 	.px-btn::after {
 		content: '';
 		position: absolute;
@@ -149,20 +158,15 @@ const tagAttrs = isLink
 		right: calc(2 * var(--_u));
 		z-index: -1;
 		background:
-			/* gloss: middle rows, full gloss width */
-			linear-gradient(var(--_gloss-hi) 0 50%, var(--_gloss-lo) 50% 100%)
-				var(--_inset) var(--_u) / calc(100% - 2 * var(--_inset)) calc(2 * var(--_u)) no-repeat,
-			/* gloss: all 4 rows, one unit narrower each end */
-			linear-gradient(var(--_gloss-hi) 0 50%, var(--_gloss-lo) 50% 100%)
-				calc(var(--_inset) + var(--_u)) 0 / calc(100% - 2 * var(--_inset) - 2 * var(--_u)) calc(4 * var(--_u)) no-repeat,
-			/* gloss: rounded-end pixels */
-			linear-gradient(var(--_gloss-edge), var(--_gloss-edge))
-				var(--_inset) 0 / calc(100% - 2 * var(--_inset)) calc(4 * var(--_u)) no-repeat,
-			/* bottom shade band */
+			linear-gradient(var(--_gloss-hi), var(--_gloss-hi))
+				calc(var(--btn-gloss-hi-inset) * var(--_u)) 0 /
+				calc(100% - 2 * var(--btn-gloss-hi-inset) * var(--_u)) calc(var(--btn-gloss-hi-rows) * var(--_u)) no-repeat,
+			linear-gradient(var(--_gloss-lo), var(--_gloss-lo))
+				calc(var(--btn-gloss-lo-inset) * var(--_u)) calc(var(--btn-gloss-hi-rows) * var(--_u)) /
+				calc(100% - 2 * var(--btn-gloss-lo-inset) * var(--_u)) calc(var(--btn-gloss-lo-rows) * var(--_u)) no-repeat,
 			linear-gradient(var(--_shade), var(--_shade))
-				left var(--_inset) bottom 0 / calc(100% - 2 * var(--_inset)) calc(2 * var(--_u)) no-repeat,
-			/* left highlight line */
-			linear-gradient(var(--_hl), var(--_hl)) 0 0 / var(--_u) 100% no-repeat,
+				left calc(var(--btn-shade-inset) * var(--_u)) bottom 0 /
+				calc(100% - 2 * var(--btn-shade-inset) * var(--_u)) calc(var(--btn-shade-rows) * var(--_u)) no-repeat,
 			var(--_face);
 		clip-path: polygon(
 			0 var(--_u), var(--_u) var(--_u), var(--_u) 0,
@@ -173,18 +177,12 @@ const tagAttrs = isLink
 		);
 	}
 
-	/* the label box is exactly the cap height (5 units) and the baseline
-	   is nudged onto its bottom edge, so padding centres the caps on whole
-	   pixels in every browser */
+	/* the line box is exactly the caps (the font has no descent), and the
+	   font's 1-unit gap after the last letter is taken back */
 	.px-btn__label {
 		display: block;
-		position: relative;
-		top: round(down, calc(var(--btn-font-baseline-shift) * var(--_u)), 1px);
-		height: calc(var(--btn-cap-units) * var(--_u));
-		line-height: calc(var(--btn-cap-units) * var(--_u));
-		margin-left: calc(var(--btn-font-nudge) - var(--_u));
-		margin-right: calc(-1 * var(--btn-font-nudge)); /* keep the button a whole number of pixels wide */
 		white-space: nowrap;
+		margin-right: calc(-1 * var(--_u));
 		transform: translateY(var(--_drop));
 	}
 
@@ -207,17 +205,15 @@ const tagAttrs = isLink
 		--_outline: var(--btn-secondary-outline);
 		--_rim: var(--btn-secondary-rim);
 		--_lip: var(--btn-secondary-lip);
-		--_hl: var(--btn-secondary-highlight);
 		--_face: var(--btn-secondary-face);
 		--_gloss-hi: var(--btn-secondary-gloss-hi);
 		--_gloss-lo: var(--btn-secondary-gloss-lo);
-		--_gloss-edge: var(--btn-secondary-gloss-edge);
 		--_shade: var(--btn-secondary-shade);
 		--_fg: var(--btn-secondary-fg);
 	}
 
-	/* ghost: just the stair-cornered outline ring; on hover the bottom
-	   of the ring thickens into the depth, like a key lifting */
+	/* ghost: only the outline ring; on hover its bottom thickens into the
+	   depth, like a key lifting */
 	.px-btn--ghost {
 		--_outline: var(--btn-ghost-outline);
 		--_fg: var(--btn-ghost-fg);
@@ -232,16 +228,20 @@ const tagAttrs = isLink
 		background: var(--_outline);
 		clip-path: polygon(
 			evenodd,
-			0 calc(3 * var(--_u)), var(--_u) calc(3 * var(--_u)), var(--_u) var(--_u),
+			0 calc(3 * var(--_u)), var(--_u) calc(3 * var(--_u)), var(--_u) calc(2 * var(--_u)),
+			calc(2 * var(--_u)) calc(2 * var(--_u)), calc(2 * var(--_u)) var(--_u),
 			calc(3 * var(--_u)) var(--_u), calc(3 * var(--_u)) 0,
 			calc(100% - 3 * var(--_u)) 0, calc(100% - 3 * var(--_u)) var(--_u),
-			calc(100% - var(--_u)) var(--_u), calc(100% - var(--_u)) calc(3 * var(--_u)),
+			calc(100% - 2 * var(--_u)) var(--_u), calc(100% - 2 * var(--_u)) calc(2 * var(--_u)),
+			calc(100% - var(--_u)) calc(2 * var(--_u)), calc(100% - var(--_u)) calc(3 * var(--_u)),
 			100% calc(3 * var(--_u)),
 			100% calc(100% - 3 * var(--_u)), calc(100% - var(--_u)) calc(100% - 3 * var(--_u)),
-			calc(100% - var(--_u)) calc(100% - var(--_u)), calc(100% - 3 * var(--_u)) calc(100% - var(--_u)),
+			calc(100% - var(--_u)) calc(100% - 2 * var(--_u)), calc(100% - 2 * var(--_u)) calc(100% - 2 * var(--_u)),
+			calc(100% - 2 * var(--_u)) calc(100% - var(--_u)), calc(100% - 3 * var(--_u)) calc(100% - var(--_u)),
 			calc(100% - 3 * var(--_u)) 100%,
 			calc(3 * var(--_u)) 100%, calc(3 * var(--_u)) calc(100% - var(--_u)),
-			var(--_u) calc(100% - var(--_u)), var(--_u) calc(100% - 3 * var(--_u)),
+			calc(2 * var(--_u)) calc(100% - var(--_u)), calc(2 * var(--_u)) calc(100% - 2 * var(--_u)),
+			var(--_u) calc(100% - 2 * var(--_u)), var(--_u) calc(100% - 3 * var(--_u)),
 			0 calc(100% - 3 * var(--_u)),
 			0 calc(3 * var(--_u)),
 			var(--_u) calc(3 * var(--_u)),
@@ -290,11 +290,9 @@ const tagAttrs = isLink
 		--_outline: var(--btn-disabled-outline);
 		--_rim: var(--btn-disabled-rim);
 		--_lip: var(--btn-disabled-lip);
-		--_hl: var(--btn-disabled-highlight);
 		--_face: var(--btn-disabled-face);
 		--_gloss-hi: var(--btn-disabled-gloss-hi);
 		--_gloss-lo: var(--btn-disabled-gloss-lo);
-		--_gloss-edge: var(--btn-disabled-gloss-edge);
 		--_shade: var(--btn-disabled-shade);
 		--_fg: var(--btn-disabled-fg);
 		--_press: 0;
