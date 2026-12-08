@@ -26,3 +26,8 @@ pnpm-debug.log*
 # local visual comparisons
 compare-button.png
 reference-go.png
+
+# scratch files
+.tmp*
+crop-ref*.png
+public/crop-ref-tmp.png
