@@ -23,11 +23,49 @@ import { links, profile } from '../data/links';
 					icon={link.icon}
 					variant={link.variant}
 					newTab
+					showUrl={false}
 				/>
 			</li>
 		))
 	}
 </ul>
+
+<script>
+	// "Ghost cursor": every so often, hover each link card in turn, top to
+	// bottom, as if a mouse slid down the list. Skipped for reduced motion,
+	// while the tab is hidden, and while a real pointer is over the list.
+	const STEP = 260; // ms each card stays hovered
+	const GAP = 7_000; // ms between sweeps
+	const FIRST = 1500; // ms before the first sweep
+
+	const list = document.querySelector<HTMLElement>('.home-links');
+	const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+	if (list) {
+		const cards = () => Array.from(list.querySelectorAll<HTMLElement>('.px-card'));
+		const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+		const sweep = async () => {
+			const all = cards();
+			for (const card of all) {
+				if (list.matches(':hover')) break; // the real cursor takes over
+				card.classList.add('is-hovered');
+				await wait(STEP);
+				card.classList.remove('is-hovered');
+			}
+			all.forEach((c) => c.classList.remove('is-hovered'));
+		};
+
+		const loop = async () => {
+			await wait(FIRST);
+			for (;;) {
+				if (!reducedMotion.matches && !document.hidden && !list.matches(':hover')) await sweep();
+				await wait(GAP);
+			}
+		};
+		loop();
+	}
+</script>
 
 <style>
 	.home-header {

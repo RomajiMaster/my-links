@@ -19,6 +19,8 @@ export interface Theme {
 		/** which part to keep in view when the art is cropped (0–1) */
 		focusX?: number;
 		focusY?: number;
+		/** focusX on mobile and medium screens (under 1024px wide); defaults to focusX */
+		focusXNarrow?: number;
 		/**
 		 * region [x, y, width, height] in art pixels to frame on mobile and
 		 * medium screens (under 1024px wide); replaces the focus there.
@@ -41,7 +43,7 @@ export const themes: Theme[] = [
 	{
 		id: 'b16',
 		name: 'Koi pond',
-		art: { src: 'art/b16.gif', width: 250, height: 144, focusX: 0.32, focusY: 0.5 },
+		art: { src: 'art/b16.gif', width: 250, height: 144, focusX: 0.32, focusY: 0.5, focusXNarrow: 0.62 },
 		credit: {
 			artist: '1041uuu',
 			title: '無題',

@@ -14,15 +14,23 @@ export const profile = {
 
 export const links: HomeLink[] = [
 	{
-		title: 'GitHub',
-		url: 'https://github.com/RomajiMaster',
-		description: 'Code and side projects',
-		icon: '🐙',
+		title: 'Triathlon Training Stats',
+		url: 'https://romajimaster.github.io/triathlon-training-stats/',
+		description: 'My swim, bike and run numbers',
+		icon: '🏊',
+		variant: 'featured',
 	},
 	{
-		title: 'My Site',
-		url: 'https://example.com',
-		description: 'Placeholder — swap in your link',
-		icon: '🏠',
+		title: 'The Relationship Library',
+		url: 'https://therelationshiplibrary.notionapps.com',
+		description: 'A library of relationship resources',
+		icon: '📚',
+		variant: 'featured',
+	},
+	{
+		title: 'Strava',
+		url: 'https://strava.app.link/uQ7axph6P3b',
+		description: 'Follow my training',
+		icon: '🚴',
 	},
 ];

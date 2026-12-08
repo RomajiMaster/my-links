@@ -8,7 +8,7 @@
  * when available, falling back to gifuct-js for GIFs.
  *
  * Attributes can be changed at runtime (data-src, data-focus-x,
- * data-focus-y, data-view-narrow, data-smooth)
+ * data-focus-y, data-focus-x-narrow, data-view-narrow, data-smooth)
  * and the canvas reloads/redraws.
  *
  * Painted (non pixel-art) images can set smooth: any scale is allowed
@@ -22,6 +22,8 @@ interface Props {
 	focusX?: number;
 	/** 0–1: which part stays in view vertically when cropped */
 	focusY?: number;
+	/** focusX on mobile and medium screens (under 1024px wide); defaults to focusX */
+	focusXNarrow?: number;
 	/** region [x, y, width, height] in art pixels to frame under 1024px wide */
 	viewNarrow?: [number, number, number, number];
 	/** painted art: allow any scale and draw with smoothing */
@@ -31,7 +33,7 @@ interface Props {
 	class?: string;
 }
 
-const { src, focusX = 0.5, focusY = 0.5, viewNarrow, smooth = false, background = true, class: className } = Astro.props;
+const { src, focusX = 0.5, focusY = 0.5, focusXNarrow = focusX, viewNarrow, smooth = false, background = true, class: className } = Astro.props;
 ---
 
 <pixel-art-canvas
@@ -39,6 +41,7 @@ const { src, focusX = 0.5, focusY = 0.5, viewNarrow, smooth = false, background 
 	data-src={src}
 	data-focus-x={focusX}
 	data-focus-y={focusY}
+	data-focus-x-narrow={focusXNarrow}
 	data-view-narrow={viewNarrow?.join(',')}
 	data-smooth={smooth ? '' : undefined}
 >
@@ -159,11 +162,11 @@ const { src, focusX = 0.5, focusY = 0.5, viewNarrow, smooth = false, background 
 	};
 
 	const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-	// mobile and medium screens use data-view-narrow when set
+	// mobile and medium screens use data-focus-x-narrow when set
 	const narrow = window.matchMedia('(max-width: 1023.98px)');
 
 	class PixelArtCanvas extends HTMLElement {
-		static observedAttributes = ['data-src', 'data-focus-x', 'data-focus-y', 'data-view-narrow', 'data-smooth'];
+		static observedAttributes = ['data-src', 'data-focus-x', 'data-focus-y', 'data-focus-x-narrow', 'data-view-narrow', 'data-smooth'];
 
 		private canvas!: HTMLCanvasElement;
 		private ctx!: CanvasRenderingContext2D;
@@ -250,7 +253,7 @@ const { src, focusX = 0.5, focusY = 0.5, viewNarrow, smooth = false, background 
 			if (!smooth) scale = Math.max(1, Math.ceil(scale));
 			const dw = iw * scale;
 			const dh = ih * scale;
-			const fx = hasView ? (vx + vw / 2) / iw : Number(this.dataset.focusX ?? 0.5);
+			const fx = hasView ? (vx + vw / 2) / iw : Number((narrow.matches && this.dataset.focusXNarrow) || this.dataset.focusX || 0.5);
 			const fy = hasView ? (vy + vh / 2) / ih : Number(this.dataset.focusY ?? 0.5);
 			const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
 			const dx = Math.round(clamp(cw / 2 - fx * dw, cw - dw, 0));

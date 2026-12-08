@@ -16,6 +16,8 @@ interface Props {
 	variant?: Variant;
 	badge?: string;
 	newTab?: boolean;
+	/** Show the link's address as a third line. */
+	showUrl?: boolean;
 	class?: string;
 }
 
@@ -27,6 +29,7 @@ const {
 	variant = 'default',
 	badge,
 	newTab = false,
+	showUrl = true,
 	class: className,
 } = Astro.props;
 
@@ -64,7 +67,7 @@ const targetAttrs = newTab ? { target: '_blank', rel: 'noopener noreferrer' } : 
 	<span class="px-card__body">
 		<span class="px-card__title">{title}</span>
 		{showDescription && <span class="px-card__desc">{description}</span>}
-		<span class="px-card__url">{host}</span>
+		{showUrl && <span class="px-card__url">{host}</span>}
 	</span>
 	<svg class="px-card__arrow" viewBox="0 0 4 7" aria-hidden="true" shape-rendering="crispEdges">
 		<path d="M0 0h1v1h1v1h1v1h1v1h-1v1h-1v1h-1v1h-1z" fill="currentColor"></path>
@@ -110,7 +113,8 @@ const targetAttrs = newTab ? { target: '_blank', rel: 'noopener noreferrer' } : 
 			filter var(--motion-duration) var(--motion-easing);
 	}
 
-	.px-card:hover {
+	.px-card:hover,
+	.px-card.is-hovered {
 		--_d: var(--card-hover-depth);
 		transform: translateY(calc(-1 * var(--card-hover-lift)));
 		filter: var(--card-hover-filter);
@@ -214,7 +218,8 @@ const targetAttrs = newTab ? { target: '_blank', rel: 'noopener noreferrer' } : 
 		filter: drop-shadow(var(--text-step) var(--text-step) 0 var(--_shade));
 	}
 
-	.px-card:hover .px-card__arrow {
+	.px-card:hover .px-card__arrow,
+	.px-card.is-hovered .px-card__arrow {
 		transform: translateX(var(--px));
 	}
 

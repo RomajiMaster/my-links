@@ -31,6 +31,7 @@ const clientThemes = themes.map((t) => ({
 	src: `${base}/${t.art.src}`,
 	focusX: t.art.focusX ?? 0.5,
 	focusY: t.art.focusY ?? 0.5,
+	focusXNarrow: t.art.focusXNarrow ?? t.art.focusX ?? 0.5,
 	viewNarrow: t.art.viewNarrow?.join(',') ?? '',
 	smooth: !!t.art.smooth,
 	creditText: creditText(t),
@@ -53,7 +54,7 @@ const clientThemes = themes.map((t) => ({
 		)
 	}
 
-	<PixelArtCanvas src={`${base}/${theme.art.src}`} focusX={theme.art.focusX} focusY={theme.art.focusY} viewNarrow={theme.art.viewNarrow} smooth={theme.art.smooth} />
+	<PixelArtCanvas src={`${base}/${theme.art.src}`} focusX={theme.art.focusX} focusY={theme.art.focusY} focusXNarrow={theme.art.focusXNarrow} viewNarrow={theme.art.viewNarrow} smooth={theme.art.smooth} />
 
 	<main class="home-shell">
 		<HomeContent />
@@ -74,6 +75,7 @@ const clientThemes = themes.map((t) => ({
 					if (art) {
 						art.dataset.focusX = String(t.focusX);
 						art.dataset.focusY = String(t.focusY);
+						art.dataset.focusXNarrow = String(t.focusXNarrow);
 						if (t.viewNarrow) art.dataset.viewNarrow = t.viewNarrow;
 						else delete art.dataset.viewNarrow;
 						art.toggleAttribute('data-smooth', t.smooth);
