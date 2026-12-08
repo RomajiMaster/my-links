@@ -1,0 +1,178 @@
+---
+/**
+ * Pixel-art button. Renders <a> when `href` is set, otherwise <button>.
+ * All colours and sizes come from tokens in src/styles/theme.css.
+ */
+import type { HTMLAttributes } from 'astro/types';
+
+type Variant = 'primary' | 'secondary' | 'ghost' | 'success' | 'danger';
+type Size = 'sm' | 'md' | 'lg';
+
+interface Props extends Omit<HTMLAttributes<'button'>, 'type'> {
+	variant?: Variant;
+	size?: Size;
+	href?: string;
+	disabled?: boolean;
+	type?: 'button' | 'submit' | 'reset';
+}
+
+const {
+	variant = 'primary',
+	size = 'md',
+	href,
+	disabled = false,
+	type = 'button',
+	class: className,
+	...rest
+} = Astro.props;
+
+const isLink = href !== undefined;
+const Tag = isLink ? 'a' : 'button';
+const hasIcon = Astro.slots.has('icon');
+
+const tagAttrs = isLink
+	? disabled
+		? { 'aria-disabled': 'true', role: 'link', tabindex: -1 }
+		: { href }
+	: { type, disabled };
+---
+
+<Tag
+	class:list={['px-btn', `px-btn--${variant}`, `px-btn--${size}`, className]}
+	{...tagAttrs}
+	{...rest}
+>
+	{
+		hasIcon && (
+			<span class="px-btn__icon" aria-hidden="true">
+				<slot name="icon" />
+			</span>
+		)
+	}
+	<span class="px-btn__label"><slot /></span>
+</Tag>
+
+<style>
+	.px-btn {
+		/* local aliases, swapped per variant/state below */
+		--_top: var(--btn-primary-top);
+		--_bg: var(--btn-primary-bg);
+		--_shade: var(--btn-primary-shade);
+		--_hi: var(--btn-primary-highlight);
+		--_fg: var(--btn-primary-fg);
+		--_border: var(--btn-border);
+		--_b: var(--border-width);
+		--_d: var(--btn-depth);
+		--_font: var(--btn-md-font);
+		--_pad-y: var(--btn-md-pad-y);
+		--_pad-x: var(--btn-md-pad-x);
+
+		position: relative;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: var(--btn-gap);
+		margin: var(--_b) var(--_b) calc(var(--_b) + var(--btn-depth));
+		padding: var(--_pad-y) var(--_pad-x);
+		border: 0;
+		color: var(--_fg);
+		font-family: var(--font-display);
+		font-size: var(--_font);
+		line-height: 1;
+		text-transform: uppercase;
+		text-decoration: none;
+		text-shadow: var(--text-step) var(--text-step) 0 var(--_shade);
+		cursor: pointer;
+		user-select: none;
+		background: linear-gradient(to bottom, var(--_top) 0 var(--btn-band), var(--_bg) var(--btn-band) 100%);
+		/* notched pixel outline: four offset copies leave the corners empty */
+		box-shadow:
+			inset 0 var(--px) 0 0 var(--_hi),
+			inset 0 calc(-1 * var(--px)) 0 0 var(--_shade),
+			0 calc(-1 * var(--_b)) 0 0 var(--_border),
+			0 var(--_b) 0 0 var(--_border),
+			calc(-1 * var(--_b)) 0 0 0 var(--_border),
+			var(--_b) 0 0 0 var(--_border),
+			0 calc(var(--_b) + var(--_d)) 0 0 var(--btn-drop);
+		transition:
+			transform var(--motion-duration) var(--motion-easing),
+			filter var(--motion-duration) var(--motion-easing);
+	}
+
+	/* sizes */
+	.px-btn--sm {
+		--_font: var(--btn-sm-font);
+		--_pad-y: var(--btn-sm-pad-y);
+		--_pad-x: var(--btn-sm-pad-x);
+	}
+	.px-btn--lg {
+		--_font: var(--btn-lg-font);
+		--_pad-y: var(--btn-lg-pad-y);
+		--_pad-x: var(--btn-lg-pad-x);
+	}
+
+	/* variants */
+	.px-btn--secondary {
+		--_top: var(--btn-secondary-top);
+		--_bg: var(--btn-secondary-bg);
+		--_shade: var(--btn-secondary-shade);
+		--_hi: var(--btn-secondary-highlight);
+		--_fg: var(--btn-secondary-fg);
+	}
+	.px-btn--ghost {
+		--_top: var(--btn-ghost-top);
+		--_bg: var(--btn-ghost-bg);
+		--_shade: var(--btn-ghost-shade);
+		--_hi: var(--btn-ghost-highlight);
+		--_fg: var(--btn-ghost-fg);
+		--_border: var(--btn-ghost-border);
+	}
+	.px-btn--success {
+		--_top: var(--btn-success-top);
+		--_bg: var(--btn-success-bg);
+		--_shade: var(--btn-success-shade);
+		--_hi: var(--btn-success-highlight);
+		--_fg: var(--btn-success-fg);
+	}
+	.px-btn--danger {
+		--_top: var(--btn-danger-top);
+		--_bg: var(--btn-danger-bg);
+		--_shade: var(--btn-danger-shade);
+		--_hi: var(--btn-danger-highlight);
+		--_fg: var(--btn-danger-fg);
+	}
+
+	/* states */
+	.px-btn:hover {
+		filter: var(--btn-hover-filter);
+	}
+
+	.px-btn:active {
+		--_d: 0px;
+		transform: translateY(var(--btn-depth));
+	}
+
+	.px-btn:focus-visible {
+		outline: var(--focus-width) dashed var(--focus-color);
+		outline-offset: calc(var(--_b) + var(--focus-gap));
+	}
+
+	.px-btn:disabled,
+	.px-btn[aria-disabled='true'] {
+		--_top: var(--btn-disabled-top);
+		--_bg: var(--btn-disabled-bg);
+		--_shade: var(--btn-disabled-shade);
+		--_hi: var(--btn-disabled-highlight);
+		--_fg: var(--btn-disabled-fg);
+		--_border: var(--btn-border);
+		--_d: var(--btn-depth);
+		cursor: not-allowed;
+		filter: none;
+		transform: none;
+	}
+
+	.px-btn__icon {
+		display: inline-flex;
+		line-height: 0;
+	}
+</style>

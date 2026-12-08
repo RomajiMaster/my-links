@@ -1,0 +1,223 @@
+---
+import Base from '../layouts/Base.astro';
+import Button from '../components/Button.astro';
+import LinkCard from '../components/LinkCard.astro';
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const variants = ['primary', 'secondary', 'ghost', 'success', 'danger'] as const;
+const sizes = ['sm', 'md', 'lg'] as const;
+const swatches = [
+	'--surface-page',
+	'--surface-panel',
+	'--surface-sunken',
+	'--highlight-color',
+	'--text-primary',
+	'--text-accent',
+	'--btn-secondary-bg',
+	'--btn-danger-bg',
+	'--card-featured-accent',
+];
+---
+
+<Base title="Components · My Links">
+	<main class="page">
+		<h1>Components</h1>
+		<p class="lead">
+			Scratch page. Every colour, size and font here comes from <code>src/styles/theme.css</code>.
+		</p>
+
+		<section>
+			<h2>Buttons</h2>
+			{
+				sizes.map((size) => (
+					<div class="group">
+						<p class="label">size="{size}"</p>
+						<div class="row">
+							{variants.map((variant) => (
+								<Button variant={variant} size={size}>
+									{variant}
+								</Button>
+							))}
+						</div>
+					</div>
+				))
+			}
+
+			<div class="group">
+				<p class="label">disabled</p>
+				<div class="row">
+					{
+						variants.map((variant) => (
+							<Button variant={variant} disabled>
+								{variant}
+							</Button>
+						))
+					}
+				</div>
+			</div>
+
+			<div class="group">
+				<p class="label">with icon slot · as link (href)</p>
+				<div class="row">
+					<Button variant="primary">
+						<svg slot="icon" viewBox="0 0 7 7" width="16" height="16" shape-rendering="crispEdges">
+							<path d="M3 0h1v3h3v1h-3v3h-1v-3h-3v-1h3z" fill="currentColor"></path>
+						</svg>
+						Add link
+					</Button>
+					<Button variant="success" size="lg">
+						<svg slot="icon" viewBox="0 0 7 7" width="20" height="20" shape-rendering="crispEdges">
+							<path d="M2 1h1v1h1v1h1v1h-1v1h-1v1h-1z" fill="currentColor"></path>
+						</svg>
+						Play
+					</Button>
+					<Button href={`${base}/`} variant="secondary">Home (link)</Button>
+					<Button href="#" variant="ghost" disabled>Disabled link</Button>
+				</div>
+			</div>
+		</section>
+
+		<section>
+			<h2>Link cards</h2>
+			<div class="stack">
+				<p class="label">variant="default"</p>
+				<LinkCard
+					title="GitHub"
+					url="https://github.com/RomajiMaster"
+					description="Code, experiments and side projects."
+					icon="🐙"
+				/>
+				<LinkCard title="Portfolio" url="https://romajimaster.github.io/my-links/" icon={`${base}/favicon.svg`} />
+				<LinkCard
+					title="A card with a much longer title to check wrapping"
+					url="https://example.com/a/really/long/path/that/should/truncate/nicely"
+					description="No icon on this one, and a longer description to see how body text flows inside the pixel panel."
+				/>
+
+				<p class="label">variant="featured"</p>
+				<LinkCard
+					variant="featured"
+					title="Latest project"
+					url="https://example.com/latest"
+					description="Highlighted card with an accent frame and badge."
+					icon="⭐"
+				/>
+				<LinkCard variant="featured" badge="HOT" title="Custom badge" url="https://example.com/hot" icon="🔥" />
+
+				<p class="label">variant="compact"</p>
+				<LinkCard variant="compact" title="YouTube" url="https://youtube.com" icon="▶" />
+				<LinkCard variant="compact" title="Blog" url="https://example.com/blog" icon="✎" />
+				<LinkCard variant="compact" title="Email me" url="mailto:hello@example.com" />
+			</div>
+		</section>
+
+		<section>
+			<h2>Theme override</h2>
+			<p class="lead">
+				The same components inside <code>data-theme="mint"</code>: only the palette is overridden.
+			</p>
+			<div data-theme="mint" class="themed">
+				<div class="row">
+					{
+						variants.map((variant) => (
+							<Button variant={variant} size="sm">
+								{variant}
+							</Button>
+						))
+					}
+				</div>
+				<LinkCard title="Mint card" url="https://example.com/mint" description="Re-resolved from the mint palette." icon="🌿" />
+			</div>
+		</section>
+
+		<section>
+			<h2>Tokens</h2>
+			<div class="swatches">
+				{
+					swatches.map((token) => (
+						<div class="swatch">
+							<span class="chip" style={`background: var(${token})`} />
+							<code>{token}</code>
+						</div>
+					))
+				}
+			</div>
+		</section>
+	</main>
+</Base>
+
+<style>
+	.page {
+		max-width: 960px;
+		margin: 0 auto;
+		padding: var(--space-12) var(--space-6);
+	}
+
+	section {
+		margin-top: var(--space-12);
+	}
+
+	.lead {
+		color: var(--text-muted);
+		margin: 0 0 var(--space-6);
+	}
+
+	code {
+		font-family: var(--font-body);
+		color: var(--text-accent);
+	}
+
+	.group {
+		margin-bottom: var(--space-6);
+	}
+
+	.label {
+		margin: 0 0 var(--space-2);
+		font-size: var(--font-size-body-sm);
+		color: var(--text-muted);
+	}
+
+	.row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-4);
+	}
+
+	.stack {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-3);
+	}
+
+	.stack .label:not(:first-child) {
+		margin-top: var(--space-6);
+	}
+
+	.themed {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-6);
+		padding: var(--space-6);
+		background: var(--surface-page);
+		box-shadow: inset 0 0 0 var(--border-width) var(--border-color);
+	}
+
+	.swatches {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+		gap: var(--space-4);
+	}
+
+	.swatch {
+		display: flex;
+		align-items: center;
+		gap: var(--space-3);
+	}
+
+	.chip {
+		width: var(--space-8);
+		height: var(--space-8);
+		box-shadow: 0 0 0 var(--border-width) var(--border-color);
+	}
+</style>

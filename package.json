@@ -13,6 +13,8 @@
     "astro": "astro"
   },
   "dependencies": {
+    "@fontsource/press-start-2p": "^5.3.1",
+    "@fontsource/vt323": "^5.3.1",
     "astro": "^7.4.14"
   }
 }

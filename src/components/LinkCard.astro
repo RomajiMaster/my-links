@@ -1,0 +1,238 @@
+---
+/**
+ * Pixel-art link card. The whole card is a single link.
+ * All colours and sizes come from tokens in src/styles/theme.css.
+ *
+ * icon: an emoji/short text, or an image path/URL (ends in an image
+ *       extension or starts with / or http). Or pass a slot="icon".
+ */
+type Variant = 'default' | 'featured' | 'compact';
+
+interface Props {
+	title: string;
+	url: string;
+	description?: string;
+	icon?: string;
+	variant?: Variant;
+	badge?: string;
+	newTab?: boolean;
+	class?: string;
+}
+
+const {
+	title,
+	url,
+	description,
+	icon,
+	variant = 'default',
+	badge,
+	newTab = false,
+	class: className,
+} = Astro.props;
+
+const isImageIcon = !!icon && /^(\/|https?:|\.{0,2}\/)|\.(png|svg|gif|jpe?g|webp|ico)$/i.test(icon);
+const hasIconSlot = Astro.slots.has('icon');
+const showIcon = hasIconSlot || !!icon;
+
+let host = url;
+try {
+	const parsed = new URL(url);
+	host = parsed.host ? parsed.host.replace(/^www\./, '') : parsed.pathname;
+} catch {
+	/* relative URL: show as-is */
+}
+
+const showDescription = !!description && variant !== 'compact';
+const badgeText = badge ?? (variant === 'featured' ? 'NEW' : undefined);
+const targetAttrs = newTab ? { target: '_blank', rel: 'noopener noreferrer' } : {};
+---
+
+<a class:list={['px-card', `px-card--${variant}`, className]} href={url} {...targetAttrs}>
+	{
+		showIcon && (
+			<span class="px-card__icon" aria-hidden="true">
+				{hasIconSlot ? (
+					<slot name="icon" />
+				) : isImageIcon ? (
+					<img src={icon} alt="" />
+				) : (
+					<span class="px-card__glyph">{icon}</span>
+				)}
+			</span>
+		)
+	}
+	<span class="px-card__body">
+		<span class="px-card__title">{title}</span>
+		{showDescription && <span class="px-card__desc">{description}</span>}
+		<span class="px-card__url">{host}</span>
+	</span>
+	<svg class="px-card__arrow" viewBox="0 0 4 7" aria-hidden="true" shape-rendering="crispEdges">
+		<path d="M0 0h1v1h1v1h1v1h1v1h-1v1h-1v1h-1v1h-1z" fill="currentColor"></path>
+	</svg>
+	{badgeText && <span class="px-card__badge">{badgeText}</span>}
+</a>
+
+<style>
+	.px-card {
+		--_top: var(--card-top);
+		--_bg: var(--card-bg);
+		--_hi: var(--card-highlight);
+		--_shade: var(--card-shade);
+		--_border: var(--card-border);
+		--_b: var(--border-width);
+		--_d: var(--card-depth);
+		--_pad: var(--card-pad);
+		--_icon: var(--card-icon-size);
+
+		position: relative;
+		display: flex;
+		align-items: center;
+		gap: var(--card-gap);
+		width: 100%;
+		max-width: var(--card-max-width);
+		margin: var(--_b) var(--_b) calc(var(--_b) + var(--card-hover-depth));
+		padding: var(--_pad);
+		color: var(--card-title-fg);
+		text-decoration: none;
+		background: linear-gradient(to bottom, var(--_top) 0 var(--card-band), var(--_bg) var(--card-band) 100%);
+		box-shadow:
+			inset 0 var(--px) 0 0 var(--_hi),
+			inset var(--px) 0 0 0 var(--_hi),
+			inset 0 calc(-1 * var(--px)) 0 0 var(--_shade),
+			inset calc(-1 * var(--px)) 0 0 0 var(--_shade),
+			0 calc(-1 * var(--_b)) 0 0 var(--_border),
+			0 var(--_b) 0 0 var(--_border),
+			calc(-1 * var(--_b)) 0 0 0 var(--_border),
+			var(--_b) 0 0 0 var(--_border),
+			0 calc(var(--_b) + var(--_d)) 0 0 var(--card-drop);
+		transition:
+			transform var(--motion-duration) var(--motion-easing),
+			filter var(--motion-duration) var(--motion-easing);
+	}
+
+	.px-card:hover {
+		--_d: var(--card-hover-depth);
+		transform: translateY(calc(-1 * var(--card-hover-lift)));
+		filter: var(--card-hover-filter);
+	}
+
+	.px-card:active {
+		--_d: 0px;
+		transform: translateY(var(--card-depth));
+	}
+
+	.px-card:focus-visible {
+		outline: var(--focus-width) dashed var(--focus-color);
+		outline-offset: calc(var(--_b) + var(--focus-gap));
+	}
+
+	/* variants */
+	.px-card--featured {
+		--_top: var(--card-featured-top);
+		--_bg: var(--card-featured-bg);
+		--_hi: var(--card-featured-highlight);
+		--_border: var(--card-featured-border);
+		outline: var(--_b) solid var(--card-featured-accent);
+		outline-offset: var(--_b);
+	}
+
+	.px-card--compact {
+		--_pad: var(--card-pad-compact);
+		--_icon: var(--card-icon-size-compact);
+		gap: var(--space-3);
+	}
+
+	/* parts */
+	.px-card__icon {
+		flex: none;
+		display: grid;
+		place-items: center;
+		width: var(--_icon);
+		height: var(--_icon);
+		background: var(--card-icon-bg);
+		box-shadow:
+			0 calc(-1 * var(--px)) 0 0 var(--card-icon-border),
+			0 var(--px) 0 0 var(--card-icon-border),
+			calc(-1 * var(--px)) 0 0 0 var(--card-icon-border),
+			var(--px) 0 0 0 var(--card-icon-border);
+		margin: var(--px);
+	}
+
+	.px-card__icon img,
+	.px-card__icon :global(img),
+	.px-card__icon :global(svg) {
+		width: 75%;
+		height: 75%;
+		image-rendering: pixelated;
+	}
+
+	.px-card__glyph {
+		font-size: var(--card-icon-font-size);
+		line-height: 1;
+	}
+
+	.px-card--compact .px-card__glyph {
+		font-size: var(--font-size-md);
+	}
+
+	.px-card__body {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+		min-width: 0;
+		flex: 1;
+	}
+
+	.px-card__title {
+		font-family: var(--font-display);
+		font-size: var(--card-title-size);
+		line-height: var(--line-height-display);
+		color: var(--card-title-fg);
+		text-shadow: var(--text-step) var(--text-step) 0 var(--_shade);
+	}
+
+	.px-card__desc {
+		font-family: var(--font-body);
+		font-size: var(--card-desc-size);
+		color: var(--card-desc-fg);
+	}
+
+	.px-card__url {
+		font-family: var(--font-body);
+		font-size: var(--card-desc-size);
+		color: var(--card-url-fg);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.px-card__arrow {
+		flex: none;
+		width: calc(var(--px) * 4);
+		height: calc(var(--px) * 7);
+		color: var(--card-title-fg);
+		filter: drop-shadow(var(--text-step) var(--text-step) 0 var(--_shade));
+	}
+
+	.px-card:hover .px-card__arrow {
+		transform: translateX(var(--px));
+	}
+
+	.px-card__badge {
+		position: absolute;
+		top: calc(-1 * var(--space-3));
+		right: var(--space-4);
+		padding: var(--space-1) var(--space-2);
+		font-family: var(--font-display);
+		font-size: var(--card-badge-size);
+		line-height: 1;
+		color: var(--card-badge-fg);
+		background: var(--card-featured-accent);
+		box-shadow:
+			inset 0 calc(-1 * var(--px)) 0 0 var(--card-featured-accent-shade),
+			0 calc(-1 * var(--px)) 0 0 var(--card-border),
+			0 var(--px) 0 0 var(--card-border),
+			calc(-1 * var(--px)) 0 0 0 var(--card-border),
+			var(--px) 0 0 0 var(--card-border);
+	}
+</style>

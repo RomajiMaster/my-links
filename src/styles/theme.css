@@ -1,0 +1,207 @@
+/* =====================================================================
+   THEME — the single source of truth for every component's look.
+   Change values here to restyle the whole site.
+
+   Layers:
+     1. Palette     raw colours (swap these to re-colour everything)
+     2. Foundation  fonts, pixel unit, spacing, motion
+     3. Semantic    surface / text / border roles built from the palette
+     4. Component   Button + LinkCard tokens built from semantic roles
+
+   Layers 3–4 are declared on `:root, [data-theme]` so that any element
+   with a data-theme attribute re-resolves them from its own palette.
+   ===================================================================== */
+
+/* ---------- 1. Palette (default: 8-bit blue) ---------- */
+:root {
+	--c-ink: #030817;        /* darkest: outlines */
+	--c-navy-900: #07122e;   /* page background */
+	--c-navy-800: #0c1d47;   /* page background, alt stripe */
+	--c-navy-700: #132c63;   /* sunken panels */
+	--c-blue-600: #1d4f9c;   /* panel base / shading */
+	--c-blue-500: #2a6fd0;   /* primary base */
+	--c-blue-400: #4a93f0;   /* primary top band */
+	--c-blue-300: #7cc0ff;   /* highlights */
+	--c-cyan-200: #a9ecff;   /* bright highlight / focus */
+	--c-cyan-100: #e2fbff;   /* text */
+	--c-teal-500: #1f8a9e;   /* secondary base */
+	--c-teal-400: #36b3c4;   /* secondary top band */
+	--c-teal-700: #12566a;   /* secondary shade */
+	--c-green-500: #2fb66a;  /* success base */
+	--c-green-400: #5ee28d;  /* success top / accent */
+	--c-green-700: #18703f;  /* success shade */
+	--c-red-500: #d8384f;    /* danger base */
+	--c-red-400: #ff6b7d;    /* danger top */
+	--c-red-700: #861d2d;    /* danger shade */
+	--c-gold-400: #ffd24a;   /* featured accent */
+	--c-gold-600: #c78d12;   /* featured accent shade */
+	--c-grey-500: #4d5a78;   /* disabled base */
+	--c-grey-400: #66749a;   /* disabled top */
+	--c-grey-300: #9aa6c4;   /* disabled text */
+}
+
+/* Example alternate palette: put data-theme="mint" on any element. */
+[data-theme='mint'] {
+	--c-navy-900: #062320;
+	--c-navy-800: #0a2f2a;
+	--c-navy-700: #0f4038;
+	--c-blue-600: #17705d;
+	--c-blue-500: #22997c;
+	--c-blue-400: #3fc49d;
+	--c-blue-300: #7cebc4;
+	--c-cyan-200: #b4ffe2;
+	--c-cyan-100: #eafff6;
+}
+
+/* ---------- 2–4. Foundation, semantic and component tokens ---------- */
+:root,
+[data-theme] {
+	/* Foundation: pixel grid. Every size is a multiple of --px. */
+	--px: 4px;
+	--border-width: var(--px);
+	--text-step: calc(var(--px) / 2); /* offset of stepped text shadow */
+
+	/* Fonts */
+	--font-display: 'Press Start 2P', ui-monospace, monospace;
+	--font-body: 'VT323', ui-monospace, monospace;
+	--font-size-xs: 8px;
+	--font-size-sm: 12px;
+	--font-size-md: 16px;
+	--font-size-lg: 24px;
+	--font-size-xl: 32px;
+	--font-size-body: 24px;
+	--font-size-body-sm: 20px;
+	--line-height-display: 1.5;
+	--line-height-body: 1.1;
+
+	/* Spacing (multiples of --px) */
+	--space-1: var(--px);
+	--space-2: calc(var(--px) * 2);
+	--space-3: calc(var(--px) * 3);
+	--space-4: calc(var(--px) * 4);
+	--space-6: calc(var(--px) * 6);
+	--space-8: calc(var(--px) * 8);
+	--space-12: calc(var(--px) * 12);
+
+	/* Motion: stepped, not smooth, to feel 8-bit */
+	--motion-duration: 120ms;
+	--motion-easing: steps(2, end);
+
+	/* Semantic: surfaces */
+	--surface-page: var(--c-navy-900);
+	--surface-page-alt: var(--c-navy-800);
+	--surface-panel: var(--c-blue-600);
+	--surface-panel-top: var(--c-blue-500);
+	--surface-sunken: var(--c-navy-700);
+	--page-grid-size: calc(var(--px) * 8); /* background checker size */
+
+	/* Semantic: text */
+	--text-primary: var(--c-cyan-100);
+	--text-muted: var(--c-blue-300);
+	--text-heading: var(--c-cyan-200);
+	--text-shadow: var(--c-ink);
+	--text-accent: var(--c-green-400);
+
+	/* Semantic: lines */
+	--border-color: var(--c-ink);
+	--highlight-color: var(--c-blue-300);
+	--drop-shadow-color: var(--c-ink);
+
+	/* Semantic: focus */
+	--focus-color: var(--c-cyan-200);
+	--focus-width: var(--px);
+	--focus-gap: var(--px);
+
+	/* ---- Button ---- */
+	--btn-border: var(--border-color);
+	--btn-drop: var(--drop-shadow-color);
+	--btn-depth: var(--px);              /* height of the 3D drop */
+	--btn-band: 45%;                      /* size of glossy top band */
+	--btn-hover-filter: brightness(1.15);
+	--btn-gap: var(--space-2);
+
+	--btn-sm-font: var(--font-size-xs);
+	--btn-sm-pad-y: var(--space-2);
+	--btn-sm-pad-x: var(--space-3);
+	--btn-md-font: var(--font-size-sm);
+	--btn-md-pad-y: var(--space-3);
+	--btn-md-pad-x: var(--space-4);
+	--btn-lg-font: var(--font-size-md);
+	--btn-lg-pad-y: var(--space-4);
+	--btn-lg-pad-x: var(--space-6);
+
+	--btn-primary-top: var(--c-blue-400);
+	--btn-primary-bg: var(--c-blue-500);
+	--btn-primary-shade: var(--c-blue-600);
+	--btn-primary-highlight: var(--c-cyan-200);
+	--btn-primary-fg: var(--c-cyan-100);
+
+	--btn-secondary-top: var(--c-teal-400);
+	--btn-secondary-bg: var(--c-teal-500);
+	--btn-secondary-shade: var(--c-teal-700);
+	--btn-secondary-highlight: var(--c-cyan-200);
+	--btn-secondary-fg: var(--c-cyan-100);
+
+	--btn-ghost-top: transparent;
+	--btn-ghost-bg: transparent;
+	--btn-ghost-shade: var(--c-ink);
+	--btn-ghost-highlight: transparent;
+	--btn-ghost-fg: var(--c-blue-300);
+	--btn-ghost-border: var(--c-blue-300);
+
+	--btn-success-top: var(--c-green-400);
+	--btn-success-bg: var(--c-green-500);
+	--btn-success-shade: var(--c-green-700);
+	--btn-success-highlight: var(--c-cyan-100);
+	--btn-success-fg: var(--c-ink);
+
+	--btn-danger-top: var(--c-red-400);
+	--btn-danger-bg: var(--c-red-500);
+	--btn-danger-shade: var(--c-red-700);
+	--btn-danger-highlight: var(--c-cyan-100);
+	--btn-danger-fg: var(--c-cyan-100);
+
+	--btn-disabled-top: var(--c-grey-400);
+	--btn-disabled-bg: var(--c-grey-500);
+	--btn-disabled-shade: var(--c-grey-500);
+	--btn-disabled-highlight: var(--c-grey-400);
+	--btn-disabled-fg: var(--c-grey-300);
+
+	/* ---- Link card ---- */
+	--card-border: var(--border-color);
+	--card-drop: var(--drop-shadow-color);
+	--card-depth: var(--px);
+	--card-hover-depth: calc(var(--px) * 2);
+	--card-hover-lift: var(--px);
+	--card-band: var(--space-3);          /* height of glossy top band */
+	--card-gap: var(--space-4);
+	--card-pad: var(--space-4);
+	--card-pad-compact: var(--space-2);
+	--card-max-width: 560px;
+
+	--card-top: var(--c-blue-500);
+	--card-bg: var(--c-blue-600);
+	--card-highlight: var(--c-blue-300);
+	--card-shade: var(--c-navy-700);
+	--card-title-fg: var(--c-cyan-100);
+	--card-title-size: var(--font-size-sm);
+	--card-desc-fg: var(--c-cyan-200);
+	--card-desc-size: var(--font-size-body-sm);
+	--card-url-fg: var(--c-blue-300);
+	--card-hover-filter: brightness(1.1);
+
+	--card-icon-size: calc(var(--px) * 12);
+	--card-icon-size-compact: calc(var(--px) * 8);
+	--card-icon-bg: var(--c-navy-700);
+	--card-icon-border: var(--c-ink);
+	--card-icon-font-size: var(--font-size-lg);
+
+	--card-featured-top: var(--c-blue-400);
+	--card-featured-bg: var(--c-blue-500);
+	--card-featured-highlight: var(--c-cyan-200);
+	--card-featured-border: var(--c-ink);
+	--card-featured-accent: var(--c-gold-400);
+	--card-featured-accent-shade: var(--c-gold-600);
+	--card-badge-fg: var(--c-ink);
+	--card-badge-size: var(--font-size-xs);
+}
