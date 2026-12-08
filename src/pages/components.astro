@@ -5,7 +5,7 @@ import LinkCard from '../components/LinkCard.astro';
 import { themes, paletteStyle } from '../themes';
 
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
-const variants = ['primary', 'secondary', 'ghost', 'success', 'danger'] as const;
+const variants = ['primary', 'secondary', 'ghost'] as const;
 const sizes = ['sm', 'md', 'lg'] as const;
 const swatches = [
 	'--surface-page',
@@ -14,8 +14,8 @@ const swatches = [
 	'--highlight-color',
 	'--text-primary',
 	'--text-accent',
-	'--btn-secondary-bg',
-	'--btn-danger-bg',
+	'--btn-primary-face',
+	'--btn-secondary-face',
 	'--card-featured-accent',
 ];
 ---
@@ -29,6 +29,14 @@ const swatches = [
 
 		<section>
 			<h2>Buttons</h2>
+			<div class="group">
+				<p class="label">reference: "GO" at md (3px unit) · hover · press</p>
+				<div class="row go-ref">
+					<Button>GO</Button>
+					<Button variant="secondary">GO</Button>
+					<Button variant="ghost">GO</Button>
+				</div>
+			</div>
 			{
 				sizes.map((size) => (
 					<div class="group">
@@ -66,7 +74,7 @@ const swatches = [
 						</svg>
 						Add link
 					</Button>
-					<Button variant="success" size="lg">
+					<Button variant="primary" size="lg">
 						<svg slot="icon" viewBox="0 0 7 7" width="20" height="20" shape-rendering="crispEdges">
 							<path d="M2 1h1v1h1v1h1v1h-1v1h-1v1h-1z" fill="currentColor"></path>
 						</svg>
@@ -190,6 +198,11 @@ const swatches = [
 	code {
 		font-family: var(--font-body);
 		color: var(--text-accent);
+	}
+
+	.go-ref {
+		padding: var(--space-6);
+		background: #174961; /* the reference screenshot background */
 	}
 
 	.group {

@@ -188,6 +188,9 @@ importers:
       '@fontsource/press-start-2p':
         specifier: ^5.3.1
         version: 5.3.1
+      '@fontsource/silkscreen':
+        specifier: ^5.3.1
+        version: 5.3.1
       '@fontsource/vt323':
         specifier: ^5.3.1
         version: 5.3.1
@@ -401,6 +404,9 @@ packages:
 
   '@fontsource/press-start-2p@5.3.1':
     resolution: {integrity: sha512-dyMnUtvCuQsIDrPk77UkTeqzw2YO+7wsmOJcxaGlf3s1WQ6WDXqVO3SBpkBfZZLvUtegLAKkbRoMyUZK7g+OSA==}
+
+  '@fontsource/silkscreen@5.3.1':
+    resolution: {integrity: sha512-NsQhXTDd00V2kmK4QdQs5SQBg6zM2aUM67yp5V2fBAiE95yYO5yR7WMJj7rC/N5tyCesZdzJBzWvcQcgvxFGXw==}
 
   '@fontsource/vt323@5.3.1':
     resolution: {integrity: sha512-UM/neITYKqD6cuuc12as+f0EMMWmBSGkMJJKkqvdknrV/GMccu7fgb/2oxKJbK5N/HV9Euln7FM1X65dPeAH0Q==}
@@ -1650,6 +1656,8 @@ snapshots:
     optional: true
 
   '@fontsource/press-start-2p@5.3.1': {}
+
+  '@fontsource/silkscreen@5.3.1': {}
 
   '@fontsource/vt323@5.3.1': {}
 

@@ -27,18 +27,26 @@
 	--c-teal-500: #1f8a9e;   /* secondary base */
 	--c-teal-400: #36b3c4;   /* secondary top band */
 	--c-teal-700: #12566a;   /* secondary shade */
-	--c-green-500: #2fb66a;  /* success base */
-	--c-green-400: #5ee28d;  /* success top / accent */
-	--c-green-700: #18703f;  /* success shade */
-	--c-red-500: #d8384f;    /* danger base */
-	--c-red-400: #ff6b7d;    /* danger top */
-	--c-red-700: #861d2d;    /* danger shade */
-	--c-aqua-100: #e9ffff;   /* button top edge */
-	--c-aqua-200: #a4f3f2;   /* button gloss band */
-	--c-aqua-400: #46c8d4;   /* button body */
-	--c-aqua-600: #2490ac;   /* button bevel */
-	--c-green-200: #b4f7c9;  /* success gloss */
-	--c-red-200: #ffc0c7;    /* danger gloss */
+	--c-green-400: #5ee28d;  /* accent text */
+	/* button "key" (primary): measured from the reference GO button */
+	--c-key-outline: #12344c; /* outline + text */
+	--c-key-100: #d0f7e5;     /* gloss, top rows */
+	--c-key-200: #a4edd7;     /* gloss, lower rows */
+	--c-key-300: #77dbd1;     /* gloss rounded ends */
+	--c-key-400: #62d4cc;     /* face */
+	--c-key-500: #42adbf;     /* face bottom shade */
+	--c-key-600: #328ba8;     /* depth lip */
+	--c-key-700: #37899a;     /* left inner highlight */
+	--c-key-800: #246884;     /* rim, sides, depth */
+	/* button "deep" (secondary): same build, darker teal */
+	--c-deep-100: #7fc4d2;
+	--c-deep-200: #559fb4;
+	--c-deep-300: #3f8aa2;
+	--c-deep-400: #2b6f8c;
+	--c-deep-500: #1f5772;
+	--c-deep-600: #1b4a63;
+	--c-deep-700: #22607a;
+	--c-deep-800: #153d54;
 	--c-gold-400: #ffd24a;   /* featured accent */
 	--c-gold-600: #c78d12;   /* featured accent shade */
 	--c-grey-500: #4d5a78;   /* disabled base */
@@ -118,71 +126,67 @@
 	--focus-width: var(--px);
 	--focus-gap: var(--px);
 
-	/* ---- Button ---- */
-	--btn-border: var(--border-color);     /* 1-unit outline all round */
-	--btn-border-width: var(--px);
-	--btn-corner: var(--px);               /* size of each corner stair step */
-	--btn-edge-height: var(--px);          /* light line along the top inside */
-	--btn-gloss-height: 38%;               /* glossy band, from the top */
-	--btn-bevel-height: calc(var(--px) * 2); /* dark band along the bottom */
-	--btn-hover-filter: brightness(1.08) saturate(1.1);
-	--btn-gap: var(--space-2);
-	--btn-text-step: calc(var(--px) / 2);  /* offset of the text emboss */
+	/* ---- Button ----
+	   A raised pixel "key". Geometry is in button units (--_u), which
+	   are --btn-px-sm/md/lg; everything scales with them.
+	   Layers, top to bottom: outline > rim > face (gloss band, plain
+	   middle, bottom shade) > depth > lip > outline. */
+	--btn-font: 'Silkscreen', var(--font-display);
+	--btn-font-weight: 700;
+	--btn-font-scale: 8;                 /* font-size = 8 units: caps are 5 units tall */
+	--btn-cap-units: 5;                  /* cap height in units (0.625em of Silkscreen) */
+	--btn-font-baseline-shift: -0.5;     /* units (rounded down to whole px): seats Silkscreen's caps in the 5-unit label box */
+	--btn-font-nudge: 0.25px;            /* label sits 1 unit left (side-bearing) + this, for the crispest edges */
+	--btn-px-sm: 2px;
+	--btn-px-md: 3px;
+	--btn-px-lg: 4px;
+	--btn-pad-x: 8;                      /* units of face either side of the label */
+	--btn-text-top: 6;                   /* face rows above the caps */
+	--btn-text-bottom: 4;                /* face rows below the caps */
+	--btn-depth: 2;                      /* rows of 3D depth under the face */
+	--btn-gloss-inset: 2;                /* units the gloss/shade bands sit in from the face sides */
+	--btn-hover-filter: brightness(1.06);
+	--btn-gap: 0.5em;
 
-	--btn-sm-font: var(--font-size-xs);
-	--btn-sm-pad-y: var(--space-2);
-	--btn-sm-pad-x: var(--space-3);
-	--btn-md-font: var(--font-size-sm);
-	--btn-md-pad-y: var(--space-3);
-	--btn-md-pad-x: var(--space-4);
-	--btn-lg-font: var(--font-size-md);
-	--btn-lg-pad-y: var(--space-4);
-	--btn-lg-pad-x: var(--space-6);
+	/* per variant: outline, rim (top rim, side bands, depth), lip (bottom
+	   of the depth), highlight (left inner line), face, gloss-hi/-lo
+	   (gloss band rows), gloss-edge (rounded gloss ends), shade (bottom
+	   band of the face), fg (text) */
+	--btn-primary-outline: var(--c-key-outline);
+	--btn-primary-rim: var(--c-key-800);
+	--btn-primary-lip: var(--c-key-600);
+	--btn-primary-highlight: var(--c-key-700);
+	--btn-primary-face: var(--c-key-400);
+	--btn-primary-gloss-hi: var(--c-key-100);
+	--btn-primary-gloss-lo: var(--c-key-200);
+	--btn-primary-gloss-edge: var(--c-key-300);
+	--btn-primary-shade: var(--c-key-500);
+	--btn-primary-fg: var(--c-key-outline);
 
-	/* per variant: edge (top line), gloss (top band), bg (body),
-	   bevel (bottom band), fg (text), emboss (text highlight) */
-	--btn-primary-edge: var(--c-aqua-100);
-	--btn-primary-gloss: var(--c-aqua-200);
-	--btn-primary-bg: var(--c-aqua-400);
-	--btn-primary-bevel: var(--c-aqua-600);
-	--btn-primary-fg: var(--c-ink);
-	--btn-primary-emboss: var(--c-aqua-200);
+	--btn-secondary-outline: var(--c-key-outline);
+	--btn-secondary-rim: var(--c-deep-800);
+	--btn-secondary-lip: var(--c-deep-600);
+	--btn-secondary-highlight: var(--c-deep-700);
+	--btn-secondary-face: var(--c-deep-400);
+	--btn-secondary-gloss-hi: var(--c-deep-100);
+	--btn-secondary-gloss-lo: var(--c-deep-200);
+	--btn-secondary-gloss-edge: var(--c-deep-300);
+	--btn-secondary-shade: var(--c-deep-500);
+	--btn-secondary-fg: var(--c-key-100);
 
-	--btn-secondary-edge: var(--c-cyan-200);
-	--btn-secondary-gloss: var(--c-blue-300);
-	--btn-secondary-bg: var(--c-blue-500);
-	--btn-secondary-bevel: var(--c-blue-600);
-	--btn-secondary-fg: var(--c-cyan-100);
-	--btn-secondary-emboss: var(--c-ink);
+	--btn-ghost-outline: var(--c-key-200);
+	--btn-ghost-fg: var(--c-key-200);
 
-	--btn-ghost-edge: transparent;
-	--btn-ghost-gloss: transparent;
-	--btn-ghost-bg: transparent;
-	--btn-ghost-bevel: transparent;
-	--btn-ghost-fg: var(--c-aqua-200);
-	--btn-ghost-emboss: var(--c-ink);
-	--btn-ghost-border: var(--c-aqua-200);
-
-	--btn-success-edge: var(--c-cyan-100);
-	--btn-success-gloss: var(--c-green-200);
-	--btn-success-bg: var(--c-green-400);
-	--btn-success-bevel: var(--c-green-500);
-	--btn-success-fg: var(--c-ink);
-	--btn-success-emboss: var(--c-green-200);
-
-	--btn-danger-edge: var(--c-cyan-100);
-	--btn-danger-gloss: var(--c-red-200);
-	--btn-danger-bg: var(--c-red-400);
-	--btn-danger-bevel: var(--c-red-500);
-	--btn-danger-fg: var(--c-ink);
-	--btn-danger-emboss: var(--c-red-200);
-
-	--btn-disabled-edge: var(--c-grey-300);
-	--btn-disabled-gloss: var(--c-grey-400);
-	--btn-disabled-bg: var(--c-grey-500);
-	--btn-disabled-bevel: var(--c-grey-500);
-	--btn-disabled-fg: var(--c-grey-300);
-	--btn-disabled-emboss: transparent;
+	--btn-disabled-outline: var(--c-ink);
+	--btn-disabled-rim: var(--c-grey-500);
+	--btn-disabled-lip: var(--c-grey-500);
+	--btn-disabled-highlight: var(--c-grey-500);
+	--btn-disabled-face: var(--c-grey-400);
+	--btn-disabled-gloss-hi: var(--c-grey-300);
+	--btn-disabled-gloss-lo: var(--c-grey-300);
+	--btn-disabled-gloss-edge: var(--c-grey-400);
+	--btn-disabled-shade: var(--c-grey-500);
+	--btn-disabled-fg: var(--c-grey-500);
 
 	/* ---- Home page (mobile) ---- */
 	--home-max-width: 430px;
