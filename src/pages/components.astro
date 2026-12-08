@@ -2,6 +2,7 @@
 import Base from '../layouts/Base.astro';
 import Button from '../components/Button.astro';
 import LinkCard from '../components/LinkCard.astro';
+import { themes, paletteStyle } from '../themes';
 
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 const variants = ['primary', 'secondary', 'ghost', 'success', 'danger'] as const;
@@ -131,6 +132,26 @@ const swatches = [
 		</section>
 
 		<section>
+			<h2>Art themes</h2>
+			<p class="lead">Palettes from <code>src/themes/index.ts</code>, applied to the same components.</p>
+			{
+				themes.map((t) => (
+					<div data-theme={t.id} style={paletteStyle(t)} class="themed">
+						<p class="label">{t.name} · <a href={`${base}/themes/${t.id}`}>/themes/{t.id}</a></p>
+						<div class="row">
+							{variants.map((variant) => (
+								<Button variant={variant} size="sm">
+									{variant}
+								</Button>
+							))}
+						</div>
+						<LinkCard title={t.name} url={t.credit.url} description={`Art by ${t.credit.artist}`} icon="🎨" />
+					</div>
+				))
+			}
+		</section>
+
+		<section>
 			<h2>Tokens</h2>
 			<div class="swatches">
 				{
@@ -160,6 +181,10 @@ const swatches = [
 	.lead {
 		color: var(--text-muted);
 		margin: 0 0 var(--space-6);
+	}
+
+	.label a {
+		color: var(--text-accent);
 	}
 
 	code {

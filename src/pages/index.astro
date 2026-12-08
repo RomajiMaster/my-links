@@ -1,8 +1,7 @@
 ---
-import Base from '../layouts/Base.astro';
+// Home: picks a random theme from src/themes on every page load.
+import ThemedHome from '../layouts/ThemedHome.astro';
+import { themes } from '../themes';
 ---
 
-<Base title="My Links">
-	<h1>My Links</h1>
-	<p>Links coming soon.</p>
-</Base>
+<ThemedHome theme={themes[0]} random />

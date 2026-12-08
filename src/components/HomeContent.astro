@@ -1,0 +1,69 @@
+---
+/**
+ * The content of the home page. Identical on every theme; only the
+ * palette and artwork change. Edit the links in src/data/links.ts.
+ */
+import LinkCard from './LinkCard.astro';
+import { links, profile } from '../data/links';
+---
+
+<header class="home-header">
+	<h1 class="home-title">{profile.name}</h1>
+	{profile.tagline && <p class="home-tagline">{profile.tagline}</p>}
+</header>
+
+<ul class="home-links" role="list">
+	{
+		links.map((link) => (
+			<li>
+				<LinkCard
+					title={link.title}
+					url={link.url}
+					description={link.description}
+					icon={link.icon}
+					variant={link.variant}
+					newTab
+				/>
+			</li>
+		))
+	}
+</ul>
+
+<style>
+	.home-header {
+		align-self: flex-start;
+		padding: var(--space-3) var(--space-4);
+		margin-bottom: var(--space-6);
+		background: var(--home-plate-bg);
+		box-shadow:
+			0 calc(-1 * var(--border-width)) 0 0 var(--border-color),
+			0 var(--border-width) 0 0 var(--border-color),
+			calc(-1 * var(--border-width)) 0 0 0 var(--border-color),
+			var(--border-width) 0 0 0 var(--border-color);
+	}
+
+	.home-title {
+		font-size: var(--home-title-size);
+		margin: 0;
+	}
+
+	.home-tagline {
+		margin: var(--space-2) 0 0;
+		color: var(--text-primary);
+		font-size: var(--font-size-body-sm);
+	}
+
+	.home-links {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: var(--home-link-gap);
+	}
+
+	.home-links :global(.px-card) {
+		max-width: none;
+		width: calc(100% - var(--border-width) * 2);
+	}
+</style>

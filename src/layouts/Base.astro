@@ -5,22 +5,29 @@ import '../styles/theme.css';
 
 interface Props {
 	title?: string;
+	/** sets data-theme on <html> */
+	themeId?: string;
+	/** inline style on <html>, e.g. a theme palette */
+	htmlStyle?: string;
+	/** extra class on <body> */
+	bodyClass?: string;
 }
 
-const { title = 'My Links' } = Astro.props;
+const { title = 'My Links', themeId, htmlStyle, bodyClass } = Astro.props;
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 ---
 
-<html lang="en">
+<html lang="en" data-theme={themeId} style={htmlStyle}>
 	<head>
 		<meta charset="utf-8" />
 		<link rel="icon" type="image/svg+xml" href={`${base}/favicon.svg`} />
 		<link rel="icon" href={`${base}/favicon.ico`} />
-		<meta name="viewport" content="width=device-width" />
+		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 		<meta name="generator" content={Astro.generator} />
 		<title>{title}</title>
+		<slot name="head" />
 	</head>
-	<body>
+	<body class={bodyClass}>
 		<slot />
 	</body>
 </html>

@@ -1,0 +1,263 @@
+---
+/**
+ * Draws pixel art (static or animated GIF/WebP/PNG) onto a <canvas>,
+ * scaled by a whole number so every art pixel stays crisp, and cropped
+ * to cover the element ("object-fit: cover" with integer scaling).
+ *
+ * Animated images are decoded with the browser's WebCodecs ImageDecoder
+ * when available, falling back to gifuct-js for GIFs.
+ *
+ * Attributes can be changed at runtime (data-src, data-focus-x,
+ * data-focus-y) and the canvas reloads/redraws.
+ */
+interface Props {
+	src?: string;
+	/** 0–1: which part stays in view horizontally when cropped */
+	focusX?: number;
+	/** 0–1: which part stays in view vertically when cropped */
+	focusY?: number;
+	/** fixed full-viewport background (default) or fill the parent */
+	background?: boolean;
+	class?: string;
+}
+
+const { src, focusX = 0.5, focusY = 0.5, background = true, class: className } = Astro.props;
+---
+
+<pixel-art-canvas
+	class:list={['pixel-art', { 'pixel-art--background': background }, className]}
+	data-src={src}
+	data-focus-x={focusX}
+	data-focus-y={focusY}
+>
+	<canvas aria-hidden="true"></canvas>
+</pixel-art-canvas>
+
+<style>
+	.pixel-art {
+		display: block;
+		position: relative;
+		width: 100%;
+		height: 100%;
+		overflow: hidden;
+		background: var(--surface-page);
+	}
+
+	.pixel-art--background {
+		position: fixed;
+		inset: 0;
+		z-index: -1;
+		width: auto;
+		height: auto;
+	}
+
+	canvas {
+		display: block;
+		width: 100%;
+		height: 100%;
+		image-rendering: pixelated;
+		opacity: 0;
+		transition: opacity 300ms steps(3, end);
+	}
+
+	.pixel-art.is-ready canvas {
+		opacity: 1;
+	}
+</style>
+
+<script>
+	type Frame = { image: ImageBitmap; duration: number };
+
+	/** Browsers treat GIF delays of 0–10 ms as 100 ms; do the same. */
+	const normaliseDelay = (ms: number) => (ms > 10 ? ms : 100);
+
+	async function decodeNative(buf: ArrayBuffer, type: string): Promise<Frame[]> {
+		const Decoder = (window as any).ImageDecoder;
+		const decoder = new Decoder({ data: buf, type });
+		await decoder.tracks.ready;
+		await decoder.completed;
+		const count: number = decoder.tracks.selectedTrack?.frameCount ?? 1;
+		const frames: Frame[] = [];
+		for (let i = 0; i < count; i++) {
+			const { image } = await decoder.decode({ frameIndex: i, completeFramesOnly: true });
+			frames.push({
+				image: await createImageBitmap(image),
+				duration: normaliseDelay((image.duration ?? 0) / 1000), // µs -> ms
+			});
+			image.close();
+		}
+		decoder.close();
+		return frames;
+	}
+
+	async function decodeGifFallback(buf: ArrayBuffer): Promise<Frame[]> {
+		const { parseGIF, decompressFrames } = await import('gifuct-js');
+		const gif = parseGIF(buf);
+		const raw = decompressFrames(gif, true);
+		const { width, height } = gif.lsd;
+
+		// composite each patch onto a full-size canvas, honouring disposal
+		const comp = document.createElement('canvas');
+		comp.width = width;
+		comp.height = height;
+		const cx = comp.getContext('2d', { willReadFrequently: true })!;
+		const patch = document.createElement('canvas');
+		const px = patch.getContext('2d')!;
+
+		const frames: Frame[] = [];
+		for (const f of raw) {
+			const { width: w, height: h, top, left } = f.dims;
+			const restore = f.disposalType === 3 ? cx.getImageData(0, 0, width, height) : null;
+			patch.width = w;
+			patch.height = h;
+			px.putImageData(new ImageData(new Uint8ClampedArray(f.patch), w, h), 0, 0);
+			cx.drawImage(patch, left, top);
+			frames.push({ image: await createImageBitmap(comp), duration: normaliseDelay(f.delay) });
+			if (f.disposalType === 2) cx.clearRect(left, top, w, h);
+			else if (restore) cx.putImageData(restore, 0, 0);
+		}
+		return frames;
+	}
+
+	async function decodeStatic(buf: ArrayBuffer, type: string): Promise<Frame[]> {
+		const image = await createImageBitmap(new Blob([buf], { type }));
+		return [{ image, duration: Infinity }];
+	}
+
+	async function decode(buf: ArrayBuffer, type: string): Promise<Frame[]> {
+		const Decoder = (window as any).ImageDecoder;
+		if (Decoder && (await Decoder.isTypeSupported(type))) {
+			try {
+				return await decodeNative(buf.slice(0), type);
+			} catch (err) {
+				console.warn('[pixel-art] ImageDecoder failed, using fallback', err);
+			}
+		}
+		if (type === 'image/gif') return decodeGifFallback(buf);
+		return decodeStatic(buf, type);
+	}
+
+	const guessType = (src: string) => {
+		const ext = src.split('?')[0].split('.').pop()?.toLowerCase();
+		return ext === 'gif' ? 'image/gif' : ext === 'webp' ? 'image/webp' : ext === 'png' ? 'image/png' : 'image/jpeg';
+	};
+
+	const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+	class PixelArtCanvas extends HTMLElement {
+		static observedAttributes = ['data-src', 'data-focus-x', 'data-focus-y'];
+
+		private canvas!: HTMLCanvasElement;
+		private ctx!: CanvasRenderingContext2D;
+		private frames: Frame[] = [];
+		private index = 0;
+		private elapsed = 0;
+		private last = 0;
+		private raf = 0;
+		private loadToken = 0;
+		private resizeObserver?: ResizeObserver;
+		private onResize = () => this.resize();
+
+		connectedCallback() {
+			this.canvas = this.querySelector('canvas') ?? this.appendChild(document.createElement('canvas'));
+			this.ctx = this.canvas.getContext('2d')!;
+			this.resizeObserver = new ResizeObserver(this.onResize);
+			this.resizeObserver.observe(this);
+			window.addEventListener('resize', this.onResize); // catches devicePixelRatio changes (zoom)
+			this.load();
+		}
+
+		disconnectedCallback() {
+			cancelAnimationFrame(this.raf);
+			this.resizeObserver?.disconnect();
+			window.removeEventListener('resize', this.onResize);
+		}
+
+		attributeChangedCallback(name: string, oldValue: string | null, value: string | null) {
+			if (!this.isConnected || oldValue === value) return;
+			if (name === 'data-src') this.load();
+			else this.draw();
+		}
+
+		private async load() {
+			const src = this.dataset.src;
+			if (!src) return;
+			const token = ++this.loadToken;
+			this.classList.remove('is-ready');
+			try {
+				const res = await fetch(src);
+				if (!res.ok) throw new Error(`HTTP ${res.status}`);
+				const type = res.headers.get('content-type')?.split(';')[0].trim() || guessType(src);
+				const frames = await decode(await res.arrayBuffer(), type.startsWith('image/') ? type : guessType(src));
+				if (token !== this.loadToken) return; // a newer src won
+				this.frames.forEach((f) => f.image.close());
+				this.frames = frames;
+				this.index = 0;
+				this.elapsed = 0;
+				this.resize();
+				this.classList.add('is-ready');
+				this.start();
+			} catch (err) {
+				console.error('[pixel-art] could not load', src, err);
+			}
+		}
+
+		private resize() {
+			if (!this.ctx) return;
+			const dpr = window.devicePixelRatio || 1;
+			const rect = this.getBoundingClientRect();
+			const w = Math.max(1, Math.round(rect.width * dpr));
+			const h = Math.max(1, Math.round(rect.height * dpr));
+			if (this.canvas.width !== w || this.canvas.height !== h) {
+				this.canvas.width = w;
+				this.canvas.height = h;
+			}
+			this.draw();
+		}
+
+		private draw() {
+			const frame = this.frames[this.index];
+			if (!frame) return;
+			const { width: cw, height: ch } = this.canvas;
+			const { width: iw, height: ih } = frame.image;
+
+			// smallest whole-number scale (in device pixels) that covers the canvas
+			const scale = Math.max(1, Math.ceil(Math.max(cw / iw, ch / ih)));
+			const dw = iw * scale;
+			const dh = ih * scale;
+			const fx = Number(this.dataset.focusX ?? 0.5);
+			const fy = Number(this.dataset.focusY ?? 0.5);
+			const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
+			const dx = Math.round(clamp(cw / 2 - fx * dw, cw - dw, 0));
+			const dy = Math.round(clamp(ch / 2 - fy * dh, ch - dh, 0));
+
+			this.ctx.imageSmoothingEnabled = false; // reset by canvas resizes
+			this.ctx.clearRect(0, 0, cw, ch);
+			this.ctx.drawImage(frame.image, dx, dy, dw, dh);
+		}
+
+		private start() {
+			cancelAnimationFrame(this.raf);
+			if (this.frames.length < 2 || reducedMotion.matches) return;
+			this.last = performance.now();
+			const tick = (now: number) => {
+				// cap the step so returning to a background tab doesn't fast-forward
+				this.elapsed += Math.min(now - this.last, 1000);
+				this.last = now;
+				let changed = false;
+				while (this.elapsed >= this.frames[this.index].duration) {
+					this.elapsed -= this.frames[this.index].duration;
+					this.index = (this.index + 1) % this.frames.length;
+					changed = true;
+				}
+				if (changed) this.draw();
+				this.raf = requestAnimationFrame(tick);
+			};
+			this.raf = requestAnimationFrame(tick);
+		}
+	}
+
+	if (!customElements.get('pixel-art-canvas')) {
+		customElements.define('pixel-art-canvas', PixelArtCanvas);
+	}
+</script>

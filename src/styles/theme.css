@@ -33,6 +33,12 @@
 	--c-red-500: #d8384f;    /* danger base */
 	--c-red-400: #ff6b7d;    /* danger top */
 	--c-red-700: #861d2d;    /* danger shade */
+	--c-aqua-100: #e9ffff;   /* button top edge */
+	--c-aqua-200: #a4f3f2;   /* button gloss band */
+	--c-aqua-400: #46c8d4;   /* button body */
+	--c-aqua-600: #2490ac;   /* button bevel */
+	--c-green-200: #b4f7c9;  /* success gloss */
+	--c-red-200: #ffc0c7;    /* danger gloss */
 	--c-gold-400: #ffd24a;   /* featured accent */
 	--c-gold-600: #c78d12;   /* featured accent shade */
 	--c-grey-500: #4d5a78;   /* disabled base */
@@ -113,12 +119,15 @@
 	--focus-gap: var(--px);
 
 	/* ---- Button ---- */
-	--btn-border: var(--border-color);
-	--btn-drop: var(--drop-shadow-color);
-	--btn-depth: var(--px);              /* height of the 3D drop */
-	--btn-band: 45%;                      /* size of glossy top band */
-	--btn-hover-filter: brightness(1.15);
+	--btn-border: var(--border-color);     /* 1-unit outline all round */
+	--btn-border-width: var(--px);
+	--btn-corner: var(--px);               /* size of each corner stair step */
+	--btn-edge-height: var(--px);          /* light line along the top inside */
+	--btn-gloss-height: 38%;               /* glossy band, from the top */
+	--btn-bevel-height: calc(var(--px) * 2); /* dark band along the bottom */
+	--btn-hover-filter: brightness(1.08) saturate(1.1);
 	--btn-gap: var(--space-2);
+	--btn-text-step: calc(var(--px) / 2);  /* offset of the text emboss */
 
 	--btn-sm-font: var(--font-size-xs);
 	--btn-sm-pad-y: var(--space-2);
@@ -130,42 +139,60 @@
 	--btn-lg-pad-y: var(--space-4);
 	--btn-lg-pad-x: var(--space-6);
 
-	--btn-primary-top: var(--c-blue-400);
-	--btn-primary-bg: var(--c-blue-500);
-	--btn-primary-shade: var(--c-blue-600);
-	--btn-primary-highlight: var(--c-cyan-200);
-	--btn-primary-fg: var(--c-cyan-100);
+	/* per variant: edge (top line), gloss (top band), bg (body),
+	   bevel (bottom band), fg (text), emboss (text highlight) */
+	--btn-primary-edge: var(--c-aqua-100);
+	--btn-primary-gloss: var(--c-aqua-200);
+	--btn-primary-bg: var(--c-aqua-400);
+	--btn-primary-bevel: var(--c-aqua-600);
+	--btn-primary-fg: var(--c-ink);
+	--btn-primary-emboss: var(--c-aqua-200);
 
-	--btn-secondary-top: var(--c-teal-400);
-	--btn-secondary-bg: var(--c-teal-500);
-	--btn-secondary-shade: var(--c-teal-700);
-	--btn-secondary-highlight: var(--c-cyan-200);
+	--btn-secondary-edge: var(--c-cyan-200);
+	--btn-secondary-gloss: var(--c-blue-300);
+	--btn-secondary-bg: var(--c-blue-500);
+	--btn-secondary-bevel: var(--c-blue-600);
 	--btn-secondary-fg: var(--c-cyan-100);
+	--btn-secondary-emboss: var(--c-ink);
 
-	--btn-ghost-top: transparent;
+	--btn-ghost-edge: transparent;
+	--btn-ghost-gloss: transparent;
 	--btn-ghost-bg: transparent;
-	--btn-ghost-shade: var(--c-ink);
-	--btn-ghost-highlight: transparent;
-	--btn-ghost-fg: var(--c-blue-300);
-	--btn-ghost-border: var(--c-blue-300);
+	--btn-ghost-bevel: transparent;
+	--btn-ghost-fg: var(--c-aqua-200);
+	--btn-ghost-emboss: var(--c-ink);
+	--btn-ghost-border: var(--c-aqua-200);
 
-	--btn-success-top: var(--c-green-400);
-	--btn-success-bg: var(--c-green-500);
-	--btn-success-shade: var(--c-green-700);
-	--btn-success-highlight: var(--c-cyan-100);
+	--btn-success-edge: var(--c-cyan-100);
+	--btn-success-gloss: var(--c-green-200);
+	--btn-success-bg: var(--c-green-400);
+	--btn-success-bevel: var(--c-green-500);
 	--btn-success-fg: var(--c-ink);
+	--btn-success-emboss: var(--c-green-200);
 
-	--btn-danger-top: var(--c-red-400);
-	--btn-danger-bg: var(--c-red-500);
-	--btn-danger-shade: var(--c-red-700);
-	--btn-danger-highlight: var(--c-cyan-100);
-	--btn-danger-fg: var(--c-cyan-100);
+	--btn-danger-edge: var(--c-cyan-100);
+	--btn-danger-gloss: var(--c-red-200);
+	--btn-danger-bg: var(--c-red-400);
+	--btn-danger-bevel: var(--c-red-500);
+	--btn-danger-fg: var(--c-ink);
+	--btn-danger-emboss: var(--c-red-200);
 
-	--btn-disabled-top: var(--c-grey-400);
+	--btn-disabled-edge: var(--c-grey-300);
+	--btn-disabled-gloss: var(--c-grey-400);
 	--btn-disabled-bg: var(--c-grey-500);
-	--btn-disabled-shade: var(--c-grey-500);
-	--btn-disabled-highlight: var(--c-grey-400);
+	--btn-disabled-bevel: var(--c-grey-500);
 	--btn-disabled-fg: var(--c-grey-300);
+	--btn-disabled-emboss: transparent;
+
+	/* ---- Home page (mobile) ---- */
+	--home-max-width: 430px;
+	--home-title-size: var(--font-size-lg);
+	--home-link-gap: var(--space-4);
+	--home-bottom-space: calc(var(--space-12) + var(--space-4)); /* room for the credit */
+	--home-plate-bg: color-mix(in srgb, var(--surface-page) 82%, transparent);
+	--credit-bg: color-mix(in srgb, var(--surface-page) 78%, transparent);
+	--credit-fg: var(--text-primary);
+	--credit-font-size: var(--font-size-body-sm);
 
 	/* ---- Link card ---- */
 	--card-border: var(--border-color);

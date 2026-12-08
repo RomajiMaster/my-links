@@ -55,25 +55,29 @@ const tagAttrs = isLink
 <style>
 	.px-btn {
 		/* local aliases, swapped per variant/state below */
-		--_top: var(--btn-primary-top);
+		--_edge: var(--btn-primary-edge);
+		--_gloss: var(--btn-primary-gloss);
 		--_bg: var(--btn-primary-bg);
-		--_shade: var(--btn-primary-shade);
-		--_hi: var(--btn-primary-highlight);
+		--_bevel-c: var(--btn-primary-bevel);
 		--_fg: var(--btn-primary-fg);
+		--_emboss: var(--btn-primary-emboss);
 		--_border: var(--btn-border);
-		--_b: var(--border-width);
-		--_d: var(--btn-depth);
+		--_b: var(--btn-border-width);
+		--_c: var(--btn-corner);
+		--_bevel: var(--btn-bevel-height);
 		--_font: var(--btn-md-font);
 		--_pad-y: var(--btn-md-pad-y);
 		--_pad-x: var(--btn-md-pad-x);
 
 		position: relative;
+		isolation: isolate;
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
 		gap: var(--btn-gap);
-		margin: var(--_b) var(--_b) calc(var(--_b) + var(--btn-depth));
-		padding: var(--_pad-y) var(--_pad-x);
+		margin: 0;
+		padding: calc(var(--_pad-y) + var(--_b)) calc(var(--_pad-x) + var(--_b))
+			calc(var(--_pad-y) + var(--_b) + var(--_bevel));
 		border: 0;
 		color: var(--_fg);
 		font-family: var(--font-display);
@@ -81,22 +85,52 @@ const tagAttrs = isLink
 		line-height: 1;
 		text-transform: uppercase;
 		text-decoration: none;
-		text-shadow: var(--text-step) var(--text-step) 0 var(--_shade);
+		text-shadow: 0 var(--btn-text-step) 0 var(--_emboss);
 		cursor: pointer;
 		user-select: none;
-		background: linear-gradient(to bottom, var(--_top) 0 var(--btn-band), var(--_bg) var(--btn-band) 100%);
-		/* notched pixel outline: four offset copies leave the corners empty */
-		box-shadow:
-			inset 0 var(--px) 0 0 var(--_hi),
-			inset 0 calc(-1 * var(--px)) 0 0 var(--_shade),
-			0 calc(-1 * var(--_b)) 0 0 var(--_border),
-			0 var(--_b) 0 0 var(--_border),
-			calc(-1 * var(--_b)) 0 0 0 var(--_border),
-			var(--_b) 0 0 0 var(--_border),
-			0 calc(var(--_b) + var(--_d)) 0 0 var(--btn-drop);
+		-webkit-tap-highlight-color: transparent;
+		/* the outline: whole shape filled with the border colour,
+		   with 2-step stair corners so it reads as rounded */
+		background: var(--_border);
+		clip-path: polygon(
+			0 calc(var(--_c) * 2), var(--_c) calc(var(--_c) * 2), var(--_c) var(--_c),
+			calc(var(--_c) * 2) var(--_c), calc(var(--_c) * 2) 0,
+			calc(100% - var(--_c) * 2) 0, calc(100% - var(--_c) * 2) var(--_c),
+			calc(100% - var(--_c)) var(--_c), calc(100% - var(--_c)) calc(var(--_c) * 2),
+			100% calc(var(--_c) * 2),
+			100% calc(100% - var(--_c) * 2), calc(100% - var(--_c)) calc(100% - var(--_c) * 2),
+			calc(100% - var(--_c)) calc(100% - var(--_c)), calc(100% - var(--_c) * 2) calc(100% - var(--_c)),
+			calc(100% - var(--_c) * 2) 100%,
+			calc(var(--_c) * 2) 100%, calc(var(--_c) * 2) calc(100% - var(--_c)),
+			var(--_c) calc(100% - var(--_c)), var(--_c) calc(100% - var(--_c) * 2),
+			0 calc(100% - var(--_c) * 2)
+		);
 		transition:
 			transform var(--motion-duration) var(--motion-easing),
 			filter var(--motion-duration) var(--motion-easing);
+	}
+
+	/* the face: inset by the border, one stair step per corner,
+	   painted as edge line / gloss band / body / bevel band */
+	.px-btn::before {
+		content: '';
+		position: absolute;
+		inset: var(--_b);
+		z-index: -1;
+		background: linear-gradient(
+			to bottom,
+			var(--_edge) 0 var(--btn-edge-height),
+			var(--_gloss) var(--btn-edge-height) var(--btn-gloss-height),
+			var(--_bg) var(--btn-gloss-height) calc(100% - var(--_bevel)),
+			var(--_bevel-c) calc(100% - var(--_bevel)) 100%
+		);
+		clip-path: polygon(
+			0 var(--_c), var(--_c) var(--_c), var(--_c) 0,
+			calc(100% - var(--_c)) 0, calc(100% - var(--_c)) var(--_c), 100% var(--_c),
+			100% calc(100% - var(--_c)), calc(100% - var(--_c)) calc(100% - var(--_c)),
+			calc(100% - var(--_c)) 100%, var(--_c) 100%,
+			var(--_c) calc(100% - var(--_c)), 0 calc(100% - var(--_c))
+		);
 	}
 
 	/* sizes */
@@ -113,33 +147,41 @@ const tagAttrs = isLink
 
 	/* variants */
 	.px-btn--secondary {
-		--_top: var(--btn-secondary-top);
+		--_edge: var(--btn-secondary-edge);
+		--_gloss: var(--btn-secondary-gloss);
 		--_bg: var(--btn-secondary-bg);
-		--_shade: var(--btn-secondary-shade);
-		--_hi: var(--btn-secondary-highlight);
+		--_bevel-c: var(--btn-secondary-bevel);
 		--_fg: var(--btn-secondary-fg);
+		--_emboss: var(--btn-secondary-emboss);
 	}
 	.px-btn--ghost {
-		--_top: var(--btn-ghost-top);
+		--_edge: var(--btn-ghost-edge);
+		--_gloss: var(--btn-ghost-gloss);
 		--_bg: var(--btn-ghost-bg);
-		--_shade: var(--btn-ghost-shade);
-		--_hi: var(--btn-ghost-highlight);
+		--_bevel-c: var(--btn-ghost-bevel);
 		--_fg: var(--btn-ghost-fg);
+		--_emboss: var(--btn-ghost-emboss);
 		--_border: var(--btn-ghost-border);
 	}
+	/* ghost: hollow face so the outline is all that shows */
+	.px-btn--ghost::before {
+		background: var(--surface-page);
+	}
 	.px-btn--success {
-		--_top: var(--btn-success-top);
+		--_edge: var(--btn-success-edge);
+		--_gloss: var(--btn-success-gloss);
 		--_bg: var(--btn-success-bg);
-		--_shade: var(--btn-success-shade);
-		--_hi: var(--btn-success-highlight);
+		--_bevel-c: var(--btn-success-bevel);
 		--_fg: var(--btn-success-fg);
+		--_emboss: var(--btn-success-emboss);
 	}
 	.px-btn--danger {
-		--_top: var(--btn-danger-top);
+		--_edge: var(--btn-danger-edge);
+		--_gloss: var(--btn-danger-gloss);
 		--_bg: var(--btn-danger-bg);
-		--_shade: var(--btn-danger-shade);
-		--_hi: var(--btn-danger-highlight);
+		--_bevel-c: var(--btn-danger-bevel);
 		--_fg: var(--btn-danger-fg);
+		--_emboss: var(--btn-danger-emboss);
 	}
 
 	/* states */
@@ -147,27 +189,38 @@ const tagAttrs = isLink
 		filter: var(--btn-hover-filter);
 	}
 
+	/* press: bevel collapses and the button sinks by the same amount,
+	   so the bottom edge stays put and layout does not shift */
 	.px-btn:active {
-		--_d: 0px;
-		transform: translateY(var(--btn-depth));
+		--_bevel: 0px;
+		margin-bottom: var(--btn-bevel-height);
+		transform: translateY(var(--btn-bevel-height));
 	}
 
+	/* outline is clipped by clip-path, so focus recolours the border */
 	.px-btn:focus-visible {
-		outline: var(--focus-width) dashed var(--focus-color);
-		outline-offset: calc(var(--_b) + var(--focus-gap));
+		--_border: var(--focus-color);
+		outline: none;
+	}
+	.px-btn:focus-visible .px-btn__label {
+		text-decoration: underline;
+		text-decoration-thickness: var(--btn-text-step);
+		text-underline-offset: var(--px);
 	}
 
 	.px-btn:disabled,
 	.px-btn[aria-disabled='true'] {
-		--_top: var(--btn-disabled-top);
+		--_edge: var(--btn-disabled-edge);
+		--_gloss: var(--btn-disabled-gloss);
 		--_bg: var(--btn-disabled-bg);
-		--_shade: var(--btn-disabled-shade);
-		--_hi: var(--btn-disabled-highlight);
+		--_bevel-c: var(--btn-disabled-bevel);
 		--_fg: var(--btn-disabled-fg);
+		--_emboss: var(--btn-disabled-emboss);
 		--_border: var(--btn-border);
-		--_d: var(--btn-depth);
+		--_bevel: var(--btn-bevel-height);
 		cursor: not-allowed;
 		filter: none;
+		margin-bottom: 0;
 		transform: none;
 	}
 

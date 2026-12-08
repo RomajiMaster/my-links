@@ -1,0 +1,127 @@
+---
+/**
+ * Mobile-first home page shell: artwork canvas background, shared
+ * content, and the artist credit.
+ *
+ * theme:  the theme rendered on the server (and used without JS).
+ * random: if true, a random theme is picked in the browser on load,
+ *         before first paint, from the full list in src/themes.
+ */
+import Base from './Base.astro';
+import HomeContent from '../components/HomeContent.astro';
+import PixelArtCanvas from '../components/PixelArtCanvas.astro';
+import { themes, paletteStyle, type Theme } from '../themes';
+
+interface Props {
+	theme: Theme;
+	random?: boolean;
+	title?: string;
+}
+
+const { theme, random = false, title = 'My Links' } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+
+const creditText = (t: Theme) =>
+	`Art: ${t.credit.title}${t.credit.year ? ` (${t.credit.year})` : ''} by ${t.credit.artist}`;
+
+// compact data for the in-browser random picker
+const clientThemes = themes.map((t) => ({
+	id: t.id,
+	palette: t.palette,
+	src: `${base}/${t.art.src}`,
+	focusX: t.art.focusX ?? 0.5,
+	focusY: t.art.focusY ?? 0.5,
+	creditText: creditText(t),
+	creditUrl: t.credit.url,
+}));
+---
+
+<Base title={title} themeId={theme.id} htmlStyle={paletteStyle(theme)} bodyClass="home">
+	{
+		random && (
+			<script is:inline slot="head" define:vars={{ themes: clientThemes }}>
+				// runs before first paint, so there is no flash of the wrong palette
+				const picked = themes[Math.floor(Math.random() * themes.length)];
+				const root = document.documentElement;
+				root.removeAttribute('style');
+				for (const [key, value] of Object.entries(picked.palette)) root.style.setProperty(key, value);
+				root.dataset.theme = picked.id;
+				window.__myLinksTheme = picked;
+			</script>
+		)
+	}
+
+	<PixelArtCanvas src={`${base}/${theme.art.src}`} focusX={theme.art.focusX} focusY={theme.art.focusY} />
+
+	<main class="home-shell">
+		<HomeContent />
+	</main>
+
+	<a class="credit" href={theme.credit.url} target="_blank" rel="noopener noreferrer" data-credit>
+		{creditText(theme)}
+	</a>
+
+	{
+		random && (
+			<script is:inline>
+				// point the canvas and credit at the theme picked in <head>
+				(() => {
+					const t = window.__myLinksTheme;
+					if (!t) return;
+					const art = document.querySelector('pixel-art-canvas');
+					if (art) {
+						art.dataset.focusX = String(t.focusX);
+						art.dataset.focusY = String(t.focusY);
+						art.dataset.src = t.src;
+					}
+					const credit = document.querySelector('[data-credit]');
+					if (credit) {
+						credit.textContent = t.creditText;
+						credit.href = t.creditUrl;
+					}
+				})();
+			</script>
+		)
+	}
+</Base>
+
+<style>
+	.home-shell {
+		display: flex;
+		flex-direction: column;
+		justify-content: flex-end;
+		width: 100%;
+		max-width: var(--home-max-width);
+		min-height: 100vh;
+		min-height: 100dvh;
+		margin: 0 auto;
+		padding:
+			calc(var(--space-8) + env(safe-area-inset-top))
+			calc(var(--space-4) + env(safe-area-inset-right))
+			calc(var(--home-bottom-space) + env(safe-area-inset-bottom))
+			calc(var(--space-4) + env(safe-area-inset-left));
+	}
+
+	.credit {
+		position: fixed;
+		left: calc(var(--space-2) + env(safe-area-inset-left));
+		bottom: calc(var(--space-2) + env(safe-area-inset-bottom));
+		max-width: calc(100% - var(--space-4));
+		padding: var(--space-1) var(--space-2);
+		font-family: var(--font-body);
+		font-size: var(--credit-font-size);
+		line-height: 1;
+		color: var(--credit-fg);
+		text-decoration: none;
+		background: var(--credit-bg);
+	}
+
+	.credit:hover,
+	.credit:focus-visible {
+		text-decoration: underline;
+	}
+
+	.credit:focus-visible {
+		outline: var(--focus-width) dashed var(--focus-color);
+	}
+</style>

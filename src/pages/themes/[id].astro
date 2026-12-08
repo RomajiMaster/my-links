@@ -1,0 +1,13 @@
+---
+// One fixed-theme page per theme (e.g. /themes/b16), for development.
+import type { GetStaticPaths } from 'astro';
+import ThemedHome from '../../layouts/ThemedHome.astro';
+import { themes, type Theme } from '../../themes';
+
+export const getStaticPaths = (() =>
+	themes.map((theme) => ({ params: { id: theme.id }, props: { theme } }))) satisfies GetStaticPaths;
+
+const { theme } = Astro.props as { theme: Theme };
+---
+
+<ThemedHome theme={theme} title={`My Links · ${theme.name}`} />
