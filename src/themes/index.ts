@@ -19,6 +19,14 @@ export interface Theme {
 		/** which part to keep in view when the art is cropped (0–1) */
 		focusX?: number;
 		focusY?: number;
+		/**
+		 * region [x, y, width, height] in art pixels to frame on mobile and
+		 * medium screens (under 1024px wide); replaces the focus there.
+		 * The region covers the screen and the rest of the art shows around it.
+		 */
+		viewNarrow?: [number, number, number, number];
+		/** painted (not pixel) art: allow any scale and draw smoothed */
+		smooth?: boolean;
 	};
 	credit: {
 		artist: string;
@@ -58,6 +66,58 @@ export const themes: Theme[] = [
 			'--c-green-400': '#29d555',
 			'--c-gold-400': '#cba432',
 			'--c-gold-600': '#b88128',
+		},
+	},
+	{
+		id: 'cc01',
+		name: 'Lotus pond',
+		art: {
+			src: 'art/cc01.gif',
+			width: 1792,
+			height: 1202,
+			focusX: 0.5,
+			focusY: 0.5,
+			// mobile: the temple and the lotus pond below it, gull posts at the edges
+			viewNarrow: [816, 4, 896, 1197],
+			smooth: true,
+		},
+		credit: {
+			artist: '1041uuu',
+			title: 'ニアレストネイバー',
+			year: '2021',
+			url: 'https://1041uuu.jp/works?img=cc01',
+		},
+		// sampled from the artwork: lotus-leaf greens, pond teal, sky blue, clouds, lotus pink
+		palette: {
+			'--c-ink': '#04282a',
+			'--c-navy-900': '#073638',
+			'--c-navy-800': '#0b4446',
+			'--c-navy-700': '#0f5557',
+			'--c-blue-600': '#027773',
+			'--c-blue-500': '#03936f',
+			'--c-blue-400': '#0fb878',
+			'--c-blue-300': '#72fa8f',
+			'--c-cyan-200': '#dbf5fa',
+			'--c-cyan-100': '#fafafa',
+			'--c-teal-500': '#03a8a0',
+			'--c-teal-400': '#31d8b7',
+			'--c-teal-700': '#0a4877',
+			'--c-green-400': '#72fa8f',
+			'--c-key-outline': '#0a3550',
+			'--c-key-100': '#e6faff',
+			'--c-key-200': '#b8eff7',
+			'--c-key-400': '#5bdfff',
+			'--c-key-500': '#3fbde6',
+			'--c-key-600': '#2b9ccc',
+			'--c-key-800': '#1d78a6',
+			'--c-deep-100': '#a8f0c0',
+			'--c-deep-200': '#6fd89a',
+			'--c-deep-400': '#03936f',
+			'--c-deep-500': '#027773',
+			'--c-deep-600': '#0f6460',
+			'--c-deep-800': '#0f5557',
+			'--c-gold-400': '#ffacc0',
+			'--c-gold-600': '#f087a1',
 		},
 	},
 ];

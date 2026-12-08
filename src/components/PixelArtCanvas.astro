@@ -8,7 +8,13 @@
  * when available, falling back to gifuct-js for GIFs.
  *
  * Attributes can be changed at runtime (data-src, data-focus-x,
- * data-focus-y) and the canvas reloads/redraws.
+ * data-focus-y, data-view-narrow, data-smooth)
+ * and the canvas reloads/redraws.
+ *
+ * Painted (non pixel-art) images can set smooth: any scale is allowed
+ * and the image is drawn with smoothing. viewNarrow frames a region of
+ * the art (source pixels) on mobile and medium screens: the region
+ * covers the screen, centred, and the rest of the art may show around it.
  */
 interface Props {
 	src?: string;
@@ -16,12 +22,16 @@ interface Props {
 	focusX?: number;
 	/** 0–1: which part stays in view vertically when cropped */
 	focusY?: number;
+	/** region [x, y, width, height] in art pixels to frame under 1024px wide */
+	viewNarrow?: [number, number, number, number];
+	/** painted art: allow any scale and draw with smoothing */
+	smooth?: boolean;
 	/** fixed full-viewport background (default) or fill the parent */
 	background?: boolean;
 	class?: string;
 }
 
-const { src, focusX = 0.5, focusY = 0.5, background = true, class: className } = Astro.props;
+const { src, focusX = 0.5, focusY = 0.5, viewNarrow, smooth = false, background = true, class: className } = Astro.props;
 ---
 
 <pixel-art-canvas
@@ -29,6 +39,8 @@ const { src, focusX = 0.5, focusY = 0.5, background = true, class: className } =
 	data-src={src}
 	data-focus-x={focusX}
 	data-focus-y={focusY}
+	data-view-narrow={viewNarrow?.join(',')}
+	data-smooth={smooth ? '' : undefined}
 >
 	<canvas aria-hidden="true"></canvas>
 </pixel-art-canvas>
@@ -58,6 +70,10 @@ const { src, focusX = 0.5, focusY = 0.5, background = true, class: className } =
 		image-rendering: pixelated;
 		opacity: 0;
 		transition: opacity 300ms steps(3, end);
+	}
+
+	.pixel-art[data-smooth] canvas {
+		image-rendering: auto;
 	}
 
 	.pixel-art.is-ready canvas {
@@ -143,9 +159,11 @@ const { src, focusX = 0.5, focusY = 0.5, background = true, class: className } =
 	};
 
 	const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+	// mobile and medium screens use data-view-narrow when set
+	const narrow = window.matchMedia('(max-width: 1023.98px)');
 
 	class PixelArtCanvas extends HTMLElement {
-		static observedAttributes = ['data-src', 'data-focus-x', 'data-focus-y'];
+		static observedAttributes = ['data-src', 'data-focus-x', 'data-focus-y', 'data-view-narrow', 'data-smooth'];
 
 		private canvas!: HTMLCanvasElement;
 		private ctx!: CanvasRenderingContext2D;
@@ -221,17 +239,25 @@ const { src, focusX = 0.5, focusY = 0.5, background = true, class: className } =
 			const { width: cw, height: ch } = this.canvas;
 			const { width: iw, height: ih } = frame.image;
 
-			// smallest whole-number scale (in device pixels) that covers the canvas
-			const scale = Math.max(1, Math.ceil(Math.max(cw / iw, ch / ih)));
+			const smooth = this.hasAttribute('data-smooth');
+			const view = narrow.matches ? this.dataset.viewNarrow?.split(',').map(Number) : undefined;
+			const hasView = !!view && view.length === 4 && view.every(Number.isFinite) && view[2] > 0 && view[3] > 0;
+
+			// cover the canvas with the whole image, or with the framed region
+			const [vx, vy, vw, vh] = hasView ? view! : [0, 0, iw, ih];
+			let scale = Math.max(cw / vw, ch / vh, cw / iw, ch / ih);
+			// pixel art: smallest whole-number scale (in device pixels) that covers
+			if (!smooth) scale = Math.max(1, Math.ceil(scale));
 			const dw = iw * scale;
 			const dh = ih * scale;
-			const fx = Number(this.dataset.focusX ?? 0.5);
-			const fy = Number(this.dataset.focusY ?? 0.5);
+			const fx = hasView ? (vx + vw / 2) / iw : Number(this.dataset.focusX ?? 0.5);
+			const fy = hasView ? (vy + vh / 2) / ih : Number(this.dataset.focusY ?? 0.5);
 			const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
 			const dx = Math.round(clamp(cw / 2 - fx * dw, cw - dw, 0));
 			const dy = Math.round(clamp(ch / 2 - fy * dh, ch - dh, 0));
 
-			this.ctx.imageSmoothingEnabled = false; // reset by canvas resizes
+			this.ctx.imageSmoothingEnabled = smooth; // reset by canvas resizes
+			if (smooth) this.ctx.imageSmoothingQuality = 'high';
 			this.ctx.clearRect(0, 0, cw, ch);
 			this.ctx.drawImage(frame.image, dx, dy, dw, dh);
 		}
