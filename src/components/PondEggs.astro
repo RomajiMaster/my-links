@@ -1,0 +1,747 @@
+---
+/**
+ * Touch-screen easter eggs, drawn on transparent layers over the
+ * background art. The artwork itself is never changed. Only active on
+ * touch screens under 1024px wide.
+ *
+ *   b16, b26  tap the water: ripple.
+ *             3 water taps: a koi swims up to the last ripple, looks, darts off.
+ *   b16       tap a lily pad: it bobs.
+ *             3 lily pad taps: a frog hops onto it and puffs its throat;
+ *             the next tap sends it hopping away.
+ *   b26       tap the blossoms: a few petals fall and vanish.
+ *   cc01      3 taps: a dragonfly lands on the title card's top-right corner;
+ *             the next tap sends it flying off.
+ *
+ * Taps on links, the title card and the credit don't count.
+ */
+---
+
+<canvas class="eggs eggs--back" aria-hidden="true"></canvas>
+<canvas class="eggs eggs--front" aria-hidden="true"></canvas>
+
+<style>
+	.eggs {
+		position: fixed;
+		inset: 0;
+		display: block;
+		width: 100%;
+		height: 100%;
+		pointer-events: none;
+	}
+
+	/* just above the art (same layer, later in the page), under the links */
+	.eggs--back {
+		z-index: -1;
+	}
+
+	/* over everything, so the dragonfly can sit on the title card */
+	.eggs--front {
+		z-index: 10;
+	}
+</style>
+
+<script>
+	type Layout = { dx: number; dy: number; scale: number; iw: number; ih: number; cw: number; ch: number; smooth: boolean };
+	type Geom = Layout & { ratio: number };
+	type Px = { x: number; y: number; c: number };
+	type Pad = { pixels: Px[]; cx: number; cy: number; under: string };
+
+	const set = (...c: number[]) => new Set(c);
+	const hex = (n: number) => '#' + n.toString(16).padStart(6, '0');
+
+	// Colours come from each artwork's own palette.
+	const THEMES: Record<
+		string,
+		{
+			/** pixels that sit above the water: fish and ripples pass under them */
+			above: Set<number>;
+			pads?: Set<number>;
+			/** flowers on the pads: they move with their pad */
+			padExtras?: Set<number>;
+			blossoms?: Set<number>;
+			ripple: [string, string];
+			koi: { base: string; spot: string; fin: string; eye: string; pattern: 'kohaku' | 'gold' };
+		}
+	> = {
+		b16: {
+			pads: set(0x078f4a, 0x06684d, 0x0ab855, 0x29d555),
+			padExtras: set(0xecffec, 0xa0b1b1, 0xc3cecb),
+			above: set(0x078f4a, 0x06684d, 0x0ab855, 0x29d555, 0xecffec, 0xa0b1b1, 0xc3cecb, 0x007bff),
+			ripple: ['#6aa3b3', '#437c8e'],
+			koi: { base: '#ecffec', spot: '#ec4556', fin: '#a0b1b1', eye: '#4e0627', pattern: 'kohaku' },
+		},
+		b26: {
+			blossoms: set(0xa5c4ec, 0x738fc3, 0xe5f0ff, 0xcfe0fe, 0x0a2c52),
+			above: set(0xa5c4ec, 0x738fc3, 0xe5f0ff, 0xcfe0fe, 0x0a2c52),
+			ripple: ['#cfe0fe', '#61afb7'],
+			koi: { base: '#e9cb5b', spot: '#c9ac68', fin: '#9d9b74', eye: '#0a2c52', pattern: 'gold' },
+		},
+	};
+	const PETALS = set(0xa5c4ec, 0xe5f0ff, 0xcfe0fe);
+
+	const art = document.querySelector('pixel-art-canvas') as (HTMLElement & { layout?: Layout; currentImage?: ImageBitmap }) | null;
+	const back = document.querySelector<HTMLCanvasElement>('.eggs--back');
+	const front = document.querySelector<HTMLCanvasElement>('.eggs--front');
+	const touchScreen = window.matchMedia('(max-width: 1023.98px) and (pointer: coarse)');
+
+	if (art && back && front) {
+		const bctx = back.getContext('2d')!;
+		const fctx = front.getContext('2d')!;
+
+		const themeId = () => document.documentElement.dataset.theme ?? '';
+
+		const geom = (): Geom | null => {
+			const L = art.layout;
+			if (!L) return null;
+			const w = art.getBoundingClientRect().width || 1;
+			return { ...L, ratio: L.cw / w };
+		};
+
+		// ---- the art's own pixels (pixel-art themes only) ----
+		let cache: { img: ImageBitmap; px: Uint32Array; w: number; h: number } | null = null;
+		const artPixels = () => {
+			const img = art.currentImage;
+			if (!img) return null;
+			if (cache?.img === img) return cache;
+			const { width: w, height: h } = img;
+			const c = document.createElement('canvas');
+			c.width = w;
+			c.height = h;
+			const x = c.getContext('2d', { willReadFrequently: true })!;
+			x.drawImage(img, 0, 0);
+			const d = x.getImageData(0, 0, w, h).data;
+			const px = new Uint32Array(w * h);
+			for (let i = 0; i < px.length; i++) px[i] = (d[i * 4] << 16) | (d[i * 4 + 1] << 8) | d[i * 4 + 2];
+			cache = { img, px, w, h };
+			return cache;
+		};
+		const colourAt = (x: number, y: number) => {
+			const a = artPixels();
+			if (!a || x < 0 || y < 0 || x >= a.w || y >= a.h) return -1;
+			return a.px[y * a.w + x];
+		};
+		const isAbove = (x: number, y: number) => {
+			const t = THEMES[themeId()];
+			return !!t && t.above.has(colourAt(x, y));
+		};
+
+		/** the part of the art on screen, in art pixels */
+		const visible = (g: Geom) => ({
+			x0: -g.dx / g.scale,
+			y0: -g.dy / g.scale,
+			x1: (g.cw - g.dx) / g.scale,
+			y1: (g.ch - g.dy) / g.scale,
+		});
+
+		/** one art pixel on the back layer */
+		const dot = (g: Geom, x: number, y: number, colour: string) => {
+			bctx.fillStyle = colour;
+			bctx.fillRect(g.dx + x * g.scale, g.dy + y * g.scale, g.scale, g.scale);
+		};
+
+		/** draws a sprite of strings; each letter looks up a colour, '.' is empty */
+		const sprite = (
+			put: (x: number, y: number, c: string) => void,
+			rows: string[],
+			colours: Record<string, string>,
+			ox: number,
+			oy: number,
+			flip = false,
+			width = rows[0].length,
+		) => {
+			rows.forEach((row, y) => {
+				for (let x = 0; x < row.length; x++) {
+					const c = colours[row[x]];
+					if (c) put(ox + (flip ? width - 1 - x : x), oy + y, c);
+				}
+			});
+		};
+
+		// ---- entities ----
+		interface Entity {
+			layer: 'back' | 'front';
+			z: number;
+			update(now: number, dt: number, g: Geom): boolean; // false = finished
+			draw(now: number, g: Geom): void;
+			/** set when the entity is waiting for a tap to leave */
+			waiting?: () => boolean;
+			dismiss?: (now: number) => void;
+			kind?: string;
+		}
+		let entities: Entity[] = [];
+
+		// Ripple: two rings spreading from the tap
+		const ripple = (x: number, y: number, t0: number, colours: [string, string]): Entity => ({
+			layer: 'back',
+			z: 2,
+			update: (now) => now - t0 < 1150,
+			draw(now, g) {
+				for (const delay of [0, 280]) {
+					const age = now - t0 - delay;
+					if (age < 0 || age > 850) continue;
+					const p = age / 850;
+					const r = 1 + 8 * (1 - (1 - p) ** 2);
+					if (p > 0.75 && Math.floor(age / 70) % 2) continue; // pixel flicker out
+					const colour = p < 0.45 ? colours[0] : colours[1];
+					const R = Math.ceil(r) + 1;
+					for (let j = -R; j <= R; j++)
+						for (let i = -R; i <= R; i++) {
+							if (Math.abs(Math.hypot(i, j) - r) >= 0.5) continue;
+							if (!isAbove(x + i, y + j)) dot(g, x + i, y + j, colour);
+						}
+				}
+			},
+		});
+
+		// Lily pad bob: lift the pad's pixels, nudge them, put them back
+		const BOB: [number, number][] = [[0, 1], [0, 0], [0, -1], [0, 0], [0, 1], [0, 0]];
+		const bobOffset = (t0: number, now: number) => BOB[Math.floor((now - t0) / 95)] ?? [0, 0];
+		const bobs = new Map<Pad, number>(); // pad -> start time
+		const padBob = (pad: Pad, t0: number): Entity => {
+			bobs.set(pad, t0);
+			return {
+				layer: 'back',
+				z: 0,
+				update(now) {
+					const alive = now - t0 < BOB.length * 95 && bobs.get(pad) === t0;
+					if (!alive && bobs.get(pad) === t0) bobs.delete(pad);
+					return alive;
+				},
+				draw(now, g) {
+					const [ox, oy] = bobOffset(t0, now);
+					if (!ox && !oy) return;
+					for (const p of pad.pixels) dot(g, p.x, p.y, pad.under);
+					for (const p of pad.pixels) dot(g, p.x + ox, p.y + oy, hex(p.c));
+				},
+			};
+		};
+		const padDy = (pad: Pad, now: number) => {
+			const t0 = bobs.get(pad);
+			return t0 === undefined ? 0 : bobOffset(t0, now)[1];
+		};
+
+		// Petal: drifts down, blinks out
+		const petal = (x: number, y: number, c: number, t0: number): Entity => {
+			let px = x + 0.5;
+			let py = y + 0.5;
+			let vy = 0;
+			const vx = (Math.random() - 0.5) * 5;
+			const life = 1500 + Math.random() * 1100;
+			const phase = Math.random() * 6;
+			return {
+				layer: 'back',
+				z: 3,
+				update(now, dt) {
+					if (now < t0) return true;
+					vy = Math.min(vy + 7 * dt, 7);
+					px += (vx + Math.sin(now * 0.004 + phase) * 3) * dt;
+					py += vy * dt;
+					return now - t0 < life;
+				},
+				draw(now, g) {
+					const age = now - t0;
+					if (age < 0 || (age > life - 320 && Math.floor(age / 80) % 2)) return;
+					dot(g, Math.floor(px), Math.floor(py), hex(c));
+				},
+			};
+		};
+
+		// Koi: swims to a point, looks around, darts away
+		const koi = (tx: number, ty: number, t0: number, g0: Geom): Entity => {
+			const theme = THEMES[themeId()];
+			const look = theme.koi;
+			const L = 12;
+			const v0 = visible(g0);
+			// start off-screen, in a random direction from the target
+			let a = Math.random() * Math.PI * 2;
+			let hx = tx;
+			let hy = ty;
+			while (hx > v0.x0 - L - 2 && hx < v0.x1 + L + 2 && hy > v0.y0 - L - 2 && hy < v0.y1 + L + 2) {
+				hx += Math.cos(a) * 2;
+				hy += Math.sin(a) * 2;
+			}
+			let heading = a + Math.PI;
+			let speed = 32;
+			let phase = 0;
+			let state: 'in' | 'look' | 'out' = 'in';
+			let since = t0;
+			let lookHeading = 0;
+			let outHeading = 0;
+			const turn = (to: number, max: number) => {
+				let d = to - heading;
+				d = Math.atan2(Math.sin(d), Math.cos(d));
+				heading += Math.max(-max, Math.min(max, d));
+			};
+			return {
+				layer: 'back',
+				z: 1,
+				kind: 'koi',
+				update(now, dt, g) {
+					if (state === 'in') {
+						const dx = tx + 0.5 - hx;
+						const dy = ty + 0.5 - hy;
+						const dist = Math.hypot(dx, dy);
+						turn(Math.atan2(dy, dx), 2.6 * dt);
+						const want = dist > 14 ? 36 : Math.max(3, dist * 2.4);
+						speed += (want - speed) * Math.min(1, dt * 3);
+						if (dist < 1.2) {
+							state = 'look';
+							since = now;
+							lookHeading = heading;
+						}
+					} else if (state === 'look') {
+						speed *= 0.85;
+						heading = lookHeading + Math.sin((now - since) / 170) * 0.22;
+						if (now - since > 1100) {
+							state = 'out';
+							outHeading = heading + Math.PI + (Math.random() - 0.5) * 1.4;
+						}
+					} else {
+						turn(outHeading, 7 * dt);
+						speed = Math.min(80, speed + 140 * dt);
+						const v = visible(g);
+						if (hx < v.x0 - L - 3 || hx > v.x1 + L + 3 || hy < v.y0 - L - 3 || hy > v.y1 + L + 3) return false;
+					}
+					hx += Math.cos(heading) * speed * dt;
+					hy += Math.sin(heading) * speed * dt;
+					phase += dt * (state === 'look' ? 4 : 5 + speed * 0.3);
+					return now - t0 < 30000;
+				},
+				draw(_now, g) {
+					const cx = Math.cos(heading);
+					const cy = Math.sin(heading);
+					const amp = state === 'look' ? 0.5 : 1.1;
+					const bx0 = Math.floor(hx - L - 3);
+					const by0 = Math.floor(hy - L - 3);
+					for (let y = by0; y <= by0 + 2 * L + 6; y++)
+						for (let x = bx0; x <= bx0 + 2 * L + 6; x++) {
+							const rx = x + 0.5 - hx;
+							const ry = y + 0.5 - hy;
+							const u = -(rx * cx + ry * cy); // distance back from the nose
+							if (u < -0.3 || u > L) continue;
+							const t = Math.max(0, u / L);
+							const v = -rx * cy + ry * cx - amp * Math.sin(phase - t * 3.2) * t ** 1.5;
+							const hw =
+								t < 0.12 ? 0.8 + t * 9 : t < 0.7 ? 1.9 - (t - 0.12) * 2.2 : t < 0.82 ? 0.55 : 0.55 + (t - 0.82) * 9;
+							const fin = t > 0.2 && t < 0.3 && Math.abs(v) <= hw + 1.3;
+							if (Math.abs(v) > hw && !fin) continue;
+							if (isAbove(x, y)) continue;
+							let colour = look.base;
+							if (t > 0.82 || Math.abs(v) > hw) colour = look.fin;
+							else if (t < 0.1 && Math.abs(v) > 0.7) colour = look.eye;
+							else if (look.pattern === 'kohaku' && (t < 0.08 || Math.sin(u * 1.2 + 0.4) + Math.cos(v * 1.8) > 0.8))
+								colour = look.spot;
+							else if (look.pattern === 'gold' && Math.abs(v) < 0.55 && t > 0.1) colour = look.spot;
+							dot(g, x, y, colour);
+						}
+				},
+			};
+		};
+
+		// Frog: hops onto a pad, puffs its throat, hops away when tapped
+		const FROG = [
+			// 7 x 5, small enough to sit on a pad
+			'.ek.ke.',
+			'oGGDGGo',
+			'oGDGDGo',
+			'GGyyyGG',
+			'G.o.o.G',
+		];
+		const FROG_COLOURS = { o: '#0f2a17', G: '#4f8a2b', D: '#3a6b20', y: '#c8d68a', e: '#cba432', k: '#0f2a17' };
+		const HOP = 330;
+		const frog = (pad: Pad, t0: number, g0: Geom): Entity => {
+			const v0 = visible(g0);
+			const home = { x: pad.cx, y: pad.cy + 1 };
+			const side = home.x - v0.x0 < v0.x1 - home.x ? v0.x0 - 8 : v0.x1 + 8;
+			const path = (from: { x: number; y: number }, to: { x: number; y: number }) => {
+				const n = Math.max(2, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / 18));
+				return Array.from({ length: n + 1 }, (_, i) => ({
+					x: from.x + ((to.x - from.x) * i) / n,
+					y: from.y + ((to.y - from.y) * i) / n,
+				}));
+			};
+			let hops = path({ x: side, y: home.y + (Math.random() - 0.5) * 10 }, home);
+			let hop = 0;
+			let hopT0 = t0;
+			let state: 'in' | 'sit' | 'out' = 'in';
+			let sitT0 = 0;
+			let pos = hops[0];
+			let lift = 0;
+			return {
+				layer: 'back',
+				z: 4,
+				kind: 'frog',
+				waiting: () => state === 'sit',
+				dismiss(now) {
+					const v = visible(g0);
+					const away = home.x - v.x0 < v.x1 - home.x ? v.x0 - 8 : v.x1 + 8;
+					hops = path(home, { x: away, y: home.y + (Math.random() - 0.5) * 16 });
+					hop = 0;
+					hopT0 = now;
+					state = 'out';
+					entities.push(padBob(pad, now));
+				},
+				update(now) {
+					if (state === 'sit') {
+						pos = { x: home.x, y: home.y + padDy(pad, now) };
+						lift = 0;
+						return true;
+					}
+					let t = (now - hopT0) / HOP;
+					while (t >= 1 && hop < hops.length - 1) {
+						hop++;
+						hopT0 += HOP;
+						t -= 1;
+					}
+					if (hop >= hops.length - 1) {
+						if (state === 'out') return false;
+						state = 'sit';
+						sitT0 = now;
+						entities.push(padBob(pad, now));
+						pos = home;
+						return true;
+					}
+					const a = hops[hop];
+					const b = hops[hop + 1];
+					pos = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+					lift = Math.sin(Math.PI * t) * 5;
+					return true;
+				},
+				draw(now, g) {
+					const x = Math.round(pos.x) - 3;
+					const y = Math.round(pos.y) - 4;
+					if (lift > 0.5) {
+						// shadow on the water
+						for (let i = -2; i <= 2; i++) dot(g, Math.round(pos.x) + i, Math.round(pos.y) + 1, '#020d17');
+					}
+					const put = (px: number, py: number, c: string) => dot(g, px, py, c);
+					sprite(put, FROG, FROG_COLOURS, x, y - Math.round(lift));
+					if (state !== 'sit') return;
+					// throat: puff up, hold, shrink, rest
+					const c = (now - sitT0) % 2600;
+					const k = c < 450 ? (c / 450) * 2 : c < 750 ? 2 : c < 1150 ? 2 - ((c - 750) / 400) * 2 : 0;
+					const s = Math.round(k);
+					if (!s) return;
+					const rx = 0.6 + s * 0.6;
+					const ry = 0.4 + s * 0.45;
+					for (let j = -3; j <= 3; j++)
+						for (let i = -4; i <= 4; i++) {
+							const d = (i / rx) ** 2 + (j / ry) ** 2;
+							if (d > 1) continue;
+							put(x + 3 + i, y + 3 + j, d > 0.6 ? '#8fa257' : '#eef3b8');
+						}
+				},
+			};
+		};
+
+		// Dragonfly (front layer, CSS pixels on a 2px grid)
+		const DF_BODY = [
+			'................',
+			'................',
+			'................',
+			'...........TTT..',
+			'aAaAaAaAaAATTTT.',
+			'...........l.l..',
+			'..........l.l.l.',
+		];
+		const DF_WINGS_UP = ['....WWWWWW......', '...wwwwwwwwW....', '.....wwwwwwwW...'];
+		const DF_WINGS_BLUR = ['................', '................', '..bbbbbbbbbbb...', '..bbbbbbbbb.....'];
+		const DF_COLOURS: Record<string, string> = {
+			T: '#1f4f8a',
+			A: '#3b9be0',
+			a: '#173a66',
+			l: '#0f2238',
+			E: '#2a7fd4',
+			h: '#d8f3ff',
+			W: 'rgba(255,255,255,0.9)',
+			w: 'rgba(200,240,255,0.6)',
+			b: 'rgba(225,248,255,0.3)',
+		};
+		const DF_W = 16;
+		const DF_H = 7;
+		const ease = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
+		const dragonfly = (t0: number): Entity => {
+			const header = document.querySelector<HTMLElement>('.home-header');
+			const perch = () => {
+				const r = header?.getBoundingClientRect();
+				if (!r) return { x: innerWidth * 0.7, y: innerHeight * 0.3 };
+				const u = unit();
+				// sprite's bottom-left corner: feet on the top edge (outside the drawn border), head near the right corner
+				return { x: r.right - 3 - DF_W * u, y: r.top - 4 };
+			};
+			const unit = () => 2;
+			type Leg = { from: () => { x: number; y: number }; to: () => { x: number; y: number }; dur: number; hover?: boolean };
+			let legs: Leg[] = [];
+			let legIdx = 0;
+			let legT0 = t0;
+			let state: 'in' | 'perch' | 'out' = 'in';
+			let pos = { x: -60, y: 0 };
+			let facing = 1;
+			let buzzUntil = 0;
+			let nextBuzz = 0;
+			let head: 'f' | 'up' | 'back' | 'down' = 'f';
+			let nextLook = 0;
+			{
+				const p0 = perch();
+				const start = { x: -60, y: Math.max(20, p0.y - 140) };
+				const hoverAt = { x: Math.max(30, p0.x - 80), y: p0.y - 60 };
+				legs = [
+					{ from: () => start, to: () => hoverAt, dur: 900 },
+					{ from: () => hoverAt, to: () => hoverAt, dur: 380, hover: true },
+					{ from: () => hoverAt, to: perch, dur: 520 },
+				];
+				pos = start;
+			}
+			return {
+				layer: 'front',
+				z: 0,
+				kind: 'dragonfly',
+				waiting: () => state === 'perch',
+				dismiss(now) {
+					const p = { ...pos };
+					const away = { x: innerWidth + 60, y: Math.max(-60, p.y - 200) };
+					legs = [{ from: () => p, to: () => away, dur: 800 }];
+					legIdx = 0;
+					legT0 = now;
+					state = 'out';
+					facing = 1;
+				},
+				update(now) {
+					if (state === 'perch') {
+						pos = perch();
+						if (now > nextBuzz) {
+							buzzUntil = now + 320 + Math.random() * 200;
+							nextBuzz = now + 1800 + Math.random() * 2600;
+						}
+						if (now > nextLook) {
+							const looks = ['f', 'up', 'back', 'down', 'f'] as const;
+							head = looks[Math.floor(Math.random() * looks.length)];
+							nextLook = now + 600 + Math.random() * 1400;
+						}
+						return true;
+					}
+					let leg = legs[legIdx];
+					let t = (now - legT0) / leg.dur;
+					while (t >= 1) {
+						if (legIdx === legs.length - 1) {
+							if (state === 'out') return false;
+							state = 'perch';
+							head = 'f';
+							nextBuzz = now + 900;
+							nextLook = now + 700;
+							pos = perch();
+							return true;
+						}
+						legT0 += leg.dur;
+						legIdx++;
+						leg = legs[legIdx];
+						t = (now - legT0) / leg.dur;
+					}
+					const a = leg.from();
+					const b = leg.to();
+					const e = state === 'out' ? t * t : ease(t);
+					if (Math.abs(b.x - a.x) > 1) facing = b.x > a.x ? 1 : -1;
+					const bob = leg.hover ? Math.sin((now - legT0) / 60) * 3 : Math.sin(t * Math.PI * 3) * 6 * (1 - t);
+					pos = { x: a.x + (b.x - a.x) * e, y: a.y + (b.y - a.y) * e + bob };
+					buzzUntil = now + 50;
+					return true;
+				},
+				draw(now) {
+					const ratio = front.width / (front.getBoundingClientRect().width || 1);
+					const U = Math.max(1, Math.round(unit() * ratio));
+					const ox = Math.round((pos.x * ratio) / U);
+					const oy = Math.round((pos.y * ratio) / U) - DF_H;
+					const put = (x: number, y: number, c: string) => {
+						fctx.fillStyle = c;
+						fctx.fillRect(x * U, y * U, U, U);
+					};
+					const flip = facing < 0;
+					const buzzing = now < buzzUntil;
+					const wings = buzzing && Math.floor(now / 35) % 2 ? DF_WINGS_BLUR : DF_WINGS_UP;
+					sprite(put, wings, DF_COLOURS, ox, oy, flip, DF_W);
+					sprite(put, DF_BODY, DF_COLOURS, ox, oy, flip, DF_W);
+					// head: big eye, with a highlight that shows where it is looking
+					const hy = head === 'up' ? 1 : 2;
+					const hl = head === 'back' ? [14, hy] : head === 'down' ? [15, hy + 1] : [15, hy];
+					const headRows = [0, 1].map((j) => [14, 15].map((i) => (i === hl[0] && hy + j === hl[1] ? 'h' : 'E')).join(''));
+					sprite(put, headRows, DF_COLOURS, ox + (flip ? 0 : 14), oy + hy, flip, 2);
+				},
+			};
+		};
+
+		// ---- finding what was tapped ----
+		const findPad = (ax: number, ay: number): Pad | null => {
+			const t = THEMES[themeId()];
+			const a = artPixels();
+			if (!t?.pads || !a) return null;
+			const inPad = (c: number) => t.pads!.has(c) || !!t.padExtras?.has(c);
+			// nearest pad-green pixel within 2 art pixels of the finger
+			let seed: [number, number] | null = null;
+			let best = Infinity;
+			for (let j = -2; j <= 2; j++)
+				for (let i = -2; i <= 2; i++) {
+					if (t.pads.has(colourAt(ax + i, ay + j)) && i * i + j * j < best) {
+						best = i * i + j * j;
+						seed = [ax + i, ay + j];
+					}
+				}
+			if (!seed) return null;
+			const seen = new Uint8Array(a.w * a.h);
+			const stack = [seed];
+			const pixels: Px[] = [];
+			const MAX = 700;
+			while (stack.length && pixels.length < MAX) {
+				const [x, y] = stack.pop()!;
+				if (x < 0 || y < 0 || x >= a.w || y >= a.h || seen[y * a.w + x]) continue;
+				seen[y * a.w + x] = 1;
+				const c = a.px[y * a.w + x];
+				if (!inPad(c)) continue;
+				pixels.push({ x, y, c });
+				stack.push([x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]);
+			}
+			let region = pixels;
+			// pads that touch: keep the part around the finger
+			if (pixels.length >= 180) region = pixels.filter((p) => Math.hypot(p.x - seed![0], p.y - seed![1]) <= 7);
+			const xs = region.map((p) => p.x);
+			const ys = region.map((p) => p.y);
+			const w = Math.max(...xs) - Math.min(...xs) + 1;
+			const h = Math.max(...ys) - Math.min(...ys) + 1;
+			// grass is green too, but thin: a pad fills most of its box
+			if (region.length < 10 || w < 4 || h < 3 || region.length / (w * h) < 0.45) return null;
+			// colour of the water around the pad, to fill the gap while it moves
+			const inRegion = new Set(region.map((p) => p.y * a.w + p.x));
+			const counts = new Map<number, number>();
+			for (const p of region)
+				for (const [i, j] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+					const k = (p.y + j) * a.w + p.x + i;
+					const c = colourAt(p.x + i, p.y + j);
+					if (c >= 0 && !inRegion.has(k) && !inPad(c)) counts.set(c, (counts.get(c) ?? 0) + 1);
+				}
+			const under = [...counts].sort((m, n) => n[1] - m[1])[0]?.[0] ?? 0x031728;
+			return {
+				pixels: region,
+				cx: xs.reduce((s, x) => s + x, 0) / region.length,
+				cy: ys.reduce((s, y) => s + y, 0) / region.length,
+				under: hex(under),
+			};
+		};
+
+		const blossomsNear = (ax: number, ay: number) => {
+			const t = THEMES[themeId()];
+			if (!t?.blossoms) return [];
+			const found: Px[] = [];
+			for (let j = -4; j <= 4; j++)
+				for (let i = -4; i <= 4; i++) {
+					const c = colourAt(ax + i, ay + j);
+					if (t.blossoms.has(c)) found.push({ x: ax + i, y: ay + j, c });
+				}
+			// lone floating petals don't count, only the hanging clusters
+			const close = found.filter((p) => Math.abs(p.x - ax) <= 2 && Math.abs(p.y - ay) <= 2);
+			return close.length && found.length >= 8 ? found.filter((p) => PETALS.has(p.c)) : [];
+		};
+
+		// ---- taps ----
+		const counts: Record<string, { n: number; t: number }> = {};
+		const third = (key: string, now: number) => {
+			const c = (counts[key] ??= { n: 0, t: 0 });
+			c.n = now - c.t < 2500 ? c.n + 1 : 1;
+			c.t = now;
+			if (c.n < 3) return false;
+			c.n = 0;
+			return true;
+		};
+		const active = (kind: string) => entities.some((e) => e.kind === kind);
+
+		document.addEventListener('pointerdown', (event) => {
+			if (!touchScreen.matches || !event.isPrimary) return;
+			const target = event.target as Element | null;
+			if (target?.closest('a, button, input, textarea, select, .home-header, [data-credit]')) return;
+			const now = performance.now();
+
+			// a frog or dragonfly waiting for a tap leaves
+			const sitter = entities.find((e) => e.waiting?.());
+			if (sitter) {
+				sitter.dismiss!(now);
+				kick();
+				return;
+			}
+
+			const id = themeId();
+			if (id === 'cc01') {
+				if (third('any', now) && !active('dragonfly')) entities.push(dragonfly(now));
+				kick();
+				return;
+			}
+
+			const theme = THEMES[id];
+			const g = geom();
+			if (!theme || !g || g.smooth) return;
+			const ax = Math.floor((event.clientX * g.ratio - g.dx) / g.scale);
+			const ay = Math.floor((event.clientY * g.ratio - g.dy) / g.scale);
+			if (ax < 0 || ay < 0 || ax >= g.iw || ay >= g.ih) return;
+
+			const pad = findPad(ax, ay);
+			if (pad) {
+				entities.push(padBob(pad, now));
+				if (third('pad', now) && !active('frog')) entities.push(frog(pad, now, g));
+				kick();
+				return;
+			}
+
+			const blossoms = blossomsNear(ax, ay);
+			if (blossoms.length) {
+				const n = 4 + Math.floor(Math.random() * 3);
+				for (let i = 0; i < n; i++) {
+					const p = blossoms[Math.floor(Math.random() * blossoms.length)];
+					entities.push(petal(p.x, p.y, p.c, now + i * 90));
+				}
+				kick();
+				return;
+			}
+
+			// anything else counts as water
+			entities.push(ripple(ax, ay, now, theme.ripple));
+			if (third('water', now) && !active('koi')) entities.push(koi(ax, ay, now, g));
+			kick();
+		});
+
+		// ---- animation loop (runs only while something is on screen) ----
+		let raf = 0;
+		let last = 0;
+		const frame = (now: number) => {
+			const dt = Math.min(0.05, (now - last) / 1000);
+			last = now;
+			const g = geom();
+			for (const c of [back, front]) {
+				const w = Math.round(c.getBoundingClientRect().width * (g?.ratio ?? devicePixelRatio));
+				const h = Math.round(c.getBoundingClientRect().height * (g?.ratio ?? devicePixelRatio));
+				if (c.width !== w || c.height !== h) {
+					c.width = w;
+					c.height = h;
+				}
+			}
+			bctx.clearRect(0, 0, back.width, back.height);
+			fctx.clearRect(0, 0, front.width, front.height);
+			if (g) {
+				entities = entities.filter((e) => e.update(now, dt, g));
+				entities
+					.slice()
+					.sort((a, b) => a.z - b.z)
+					.forEach((e) => {
+						if (e.layer === 'front' || !g.smooth) e.draw(now, g);
+					});
+			}
+			raf = entities.length ? requestAnimationFrame(frame) : 0;
+			if (!raf) {
+				bctx.clearRect(0, 0, back.width, back.height);
+				fctx.clearRect(0, 0, front.width, front.height);
+			}
+		};
+		const kick = () => {
+			if (raf) return;
+			last = performance.now();
+			raf = requestAnimationFrame(frame);
+		};
+	}
+</script>
