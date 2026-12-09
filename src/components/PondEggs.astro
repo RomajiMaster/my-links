@@ -257,6 +257,36 @@
 			return t0 === undefined ? 0 : bobOffset(t0, now)[1];
 		};
 
+		// Splash: a few droplets thrown up from the water, falling back in
+		const splash = (x: number, y: number, t0: number, colours: [string, string]): Entity => {
+			const drops = Array.from({ length: 6 }, (_, i) => ({
+				x: x + 0.5 + (i - 2.5) * 0.7,
+				y: y + 0.5,
+				vx: (i - 2.5) * (4 + Math.random() * 4),
+				vy: -(16 + Math.random() * 12),
+				c: i % 2 ? colours[0] : '#ecffec',
+			}));
+			let last = t0;
+			return {
+				layer: 'back',
+				z: 5,
+				update(now) {
+					const dt = Math.min(0.05, (now - last) / 1000);
+					last = now;
+					for (const d of drops) {
+						d.vy += 90 * dt;
+						d.x += d.vx * dt;
+						d.y += d.vy * dt;
+					}
+					// done once every drop is back down at the water
+					return now - t0 < 650 && drops.some((d) => d.y < y + 1.5);
+				},
+				draw(_now, g) {
+					for (const d of drops) if (d.y < y + 1.5) dot(g, Math.floor(d.x), Math.floor(d.y), d.c);
+				},
+			};
+		};
+
 		// Petal: drifts down, blinks out
 		const petal = (x: number, y: number, c: number, t0: number): Entity => {
 			let px = x + 0.5;
@@ -633,7 +663,9 @@
 						if (rippled !== step) {
 							rippled = step;
 							entities.push(ripple(Math.floor(step.at.x), Math.floor(step.at.y), now, ripples));
+							if (step.kind === 'dive') entities.push(splash(Math.floor(step.at.x), Math.floor(step.at.y), now, ripples));
 						}
+						lift = -Math.round((1 - shown) * 2); // under the surface: a little lower
 					}
 					return true;
 				},
@@ -1046,7 +1078,12 @@
 			bctx.clearRect(0, 0, back.width, back.height);
 			fctx.clearRect(0, 0, front.width, front.height);
 			if (g) {
-				entities = entities.filter((e) => e.update(now, dt, g));
+				// effects can add new effects while updating (a frog's splash, a pad's
+				// dip): collect those separately so the filter doesn't drop them
+				const current = entities;
+				entities = [];
+				const alive = current.filter((e) => e.update(now, dt, g));
+				entities = [...alive, ...entities];
 				entities
 					.slice()
 					.sort((a, b) => a.z - b.z)
