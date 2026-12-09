@@ -5,7 +5,8 @@
  * touch screens under 1024px wide.
  *
  *   b16, b26  tap the water: ripple.
- *             3 water taps: a koi swims up to the last ripple, looks, darts off.
+ *             3 water taps: a koi swims up to the last ripple, looks, darts off
+ *             (in b16 it rises from the deep water nearby; in b26 it swims in).
  *   b16       tap a lily pad: it bobs.
  *             3 lily pad taps: a frog hops onto it and puffs its throat;
  *             the next tap sends it hopping away.
@@ -49,6 +50,13 @@
 
 	const set = (...c: number[]) => new Set(c);
 	const hex = (n: number) => '#' + n.toString(16).padStart(6, '0');
+	/** blend two #rrggbb colours: t = 0 gives a, 1 gives b */
+	const mix = (a: string, b: string, t: number) => {
+		const p = parseInt(a.slice(1), 16);
+		const q = parseInt(b.slice(1), 16);
+		const ch = (s: number) => Math.round(((p >> s) & 255) * (1 - t) + ((q >> s) & 255) * t) << s;
+		return hex(ch(16) | ch(8) | ch(0));
+	};
 
 	// Colours come from each artwork's own palette.
 	const THEMES: Record<
@@ -61,7 +69,15 @@
 			padExtras?: Set<number>;
 			blossoms?: Set<number>;
 			ripple: [string, string];
-			koi: { base: string; spot: string; fin: string; eye: string; pattern: 'kohaku' | 'gold' };
+			koi: {
+				base: string;
+				spot: string;
+				fin: string;
+				eye: string;
+				pattern: 'kohaku' | 'gold';
+				/** rise from the depths nearby (fading up from this water colour) instead of swimming in from off-screen */
+				riseFrom?: string;
+			};
 		}
 	> = {
 		b16: {
@@ -69,7 +85,7 @@
 			padExtras: set(0xecffec, 0xa0b1b1, 0xc3cecb),
 			above: set(0x078f4a, 0x06684d, 0x0ab855, 0x29d555, 0xecffec, 0xa0b1b1, 0xc3cecb, 0x007bff),
 			ripple: ['#6aa3b3', '#437c8e'],
-			koi: { base: '#ecffec', spot: '#ec4556', fin: '#a0b1b1', eye: '#4e0627', pattern: 'kohaku' },
+			koi: { base: '#ecffec', spot: '#ec4556', fin: '#a0b1b1', eye: '#4e0627', pattern: 'kohaku', riseFrom: '#031728' },
 		},
 		b26: {
 			blossoms: set(0xa5c4ec, 0x738fc3, 0xe5f0ff, 0xcfe0fe, 0x0a2c52),
@@ -171,24 +187,44 @@
 		}
 		let entities: Entity[] = [];
 
-		// Ripple: two rings spreading from the tap
+		// Ripple: two rings spreading from the tap.
+		// The water is seen at an angle: round things on it (lily pads in b16,
+		// floating petals in b26) measure about half as tall as they are wide,
+		// i.e. we look down at roughly 30 degrees, so circles become ellipses
+		// with this height-to-width ratio.
+		const SURFACE_ASPECT = 0.5;
+		// rings are drawn on a half-size grid so their line is half an art pixel thick
+		const SUB = 2;
 		const ripple = (x: number, y: number, t0: number, colours: [string, string]): Entity => ({
 			layer: 'back',
 			z: 2,
 			update: (now) => now - t0 < 1150,
 			draw(now, g) {
+				const k = SURFACE_ASPECT;
+				const size = g.scale / SUB;
 				for (const delay of [0, 280]) {
 					const age = now - t0 - delay;
 					if (age < 0 || age > 850) continue;
 					const p = age / 850;
-					const r = 1 + 8 * (1 - (1 - p) ** 2);
+					const r = 1 + 9 * (1 - (1 - p) ** 2); // horizontal radius, art pixels
 					if (p > 0.75 && Math.floor(age / 70) % 2) continue; // pixel flicker out
-					const colour = p < 0.45 ? colours[0] : colours[1];
-					const R = Math.ceil(r) + 1;
-					for (let j = -R; j <= R; j++)
-						for (let i = -R; i <= R; i++) {
-							if (Math.abs(Math.hypot(i, j) - r) >= 0.5) continue;
-							if (!isAbove(x + i, y + j)) dot(g, x + i, y + j, colour);
+					bctx.fillStyle = p < 0.45 ? colours[0] : colours[1];
+					const RX = Math.ceil((r + 1) * SUB);
+					const RY = Math.ceil((r * k + 1) * SUB);
+					for (let j = -RY; j <= RY; j++)
+						for (let i = -RX; i <= RX; i++) {
+							// sub-pixel centre, relative to the tap, in art pixels
+							const fx = (i + 0.5) / SUB;
+							const fy = (j + 0.5) / SUB;
+							const d = Math.hypot(fx, fy / k);
+							if (d === 0) continue;
+							// distance from this point to the ellipse, in art pixels
+							const grad = Math.hypot(fx / d, fy / (k * k * d));
+							if (Math.abs(d - r) / grad >= 0.5 / SUB) continue;
+							const ax = x + 0.5 + fx;
+							const ay = y + 0.5 + fy;
+							if (isAbove(Math.floor(ax), Math.floor(ay))) continue;
+							bctx.fillRect(g.dx + Math.floor(ax * SUB) * size, g.dy + Math.floor(ay * SUB) * size, size, size);
 						}
 				}
 			},
@@ -253,18 +289,42 @@
 			const look = theme.koi;
 			const L = 12;
 			const v0 = visible(g0);
-			// start off-screen, in a random direction from the target
 			let a = Math.random() * Math.PI * 2;
 			let hx = tx;
 			let hy = ty;
-			while (hx > v0.x0 - L - 2 && hx < v0.x1 + L + 2 && hy > v0.y0 - L - 2 && hy < v0.y1 + L + 2) {
-				hx += Math.cos(a) * 2;
-				hy += Math.sin(a) * 2;
+			let state: 'rise' | 'in' | 'look' | 'out' = 'in';
+			// rise from the depths: a nearby spot of open water, on screen
+			const RISE_MS = 1100;
+			if (look.riseFrom) {
+				const open = (x: number, y: number) =>
+					x > v0.x0 + 3 && x < v0.x1 - 3 && y > v0.y0 + 3 && y < v0.y1 - 3 && !isAbove(Math.floor(x), Math.floor(y));
+				for (let i = 0; i < 60; i++) {
+					const b = Math.random() * Math.PI * 2;
+					const dist = 12 + Math.random() * 7;
+					const x = tx + 0.5 + Math.cos(b) * dist;
+					const y = ty + 0.5 + Math.sin(b) * dist;
+					// the head and the tail both need open water
+					const back = Math.atan2(y - ty, x - tx);
+					if (open(x, y) && open(x + Math.cos(back) * L, y + Math.sin(back) * L)) {
+						hx = x;
+						hy = y;
+						a = back;
+						state = 'rise';
+						break;
+					}
+				}
 			}
+			// otherwise start off-screen, in a random direction from the target
+			if (state === 'in')
+				while (hx > v0.x0 - L - 2 && hx < v0.x1 + L + 2 && hy > v0.y0 - L - 2 && hy < v0.y1 + L + 2) {
+					hx += Math.cos(a) * 2;
+					hy += Math.sin(a) * 2;
+				}
 			let heading = a + Math.PI;
-			let speed = 32;
+			let speed = state === 'rise' ? 3 : 32;
 			let phase = 0;
-			let state: 'in' | 'look' | 'out' = 'in';
+			/** 0 = still deep (water colour), 1 = at the surface */
+			let surfaced = state === 'rise' ? 0 : 1;
 			let since = t0;
 			let lookHeading = 0;
 			let outHeading = 0;
@@ -278,7 +338,11 @@
 				z: 1,
 				kind: 'koi',
 				update(now, dt, g) {
-					if (state === 'in') {
+					if (state === 'rise') {
+						// drift slowly while coming up into view
+						surfaced = Math.min(1, (now - t0) / RISE_MS);
+						if (surfaced >= 1) state = 'in';
+					} else if (state === 'in') {
 						const dx = tx + 0.5 - hx;
 						const dy = ty + 0.5 - hy;
 						const dist = Math.hypot(dx, dy);
@@ -333,6 +397,8 @@
 							else if (look.pattern === 'kohaku' && (t < 0.08 || Math.sin(u * 1.2 + 0.4) + Math.cos(v * 1.8) > 0.8))
 								colour = look.spot;
 							else if (look.pattern === 'gold' && Math.abs(v) < 0.55 && t > 0.1) colour = look.spot;
+							// rising: start as a dark shape in the deep water, brighten in steps
+							if (surfaced < 1 && look.riseFrom) colour = mix(look.riseFrom, colour, Math.floor(surfaced * 5) / 5);
 							dot(g, x, y, colour);
 						}
 				},
