@@ -421,23 +421,50 @@
 			};
 		};
 
-		// Frog: hops across lily pads to the tapped pad, puffs its throat,
-		// hops away (pad to pad) when tapped. Drawn as seen from above at the
-		// water's angle: its back and folded legs, head and eyes towards us.
-		const FROG = [
-			// 7 x 6, small enough to sit on a pad
-			'..oGo..',
-			'.GGDGG.',
-			'GGDGDGG',
-			'oGGGGGo',
-			'keGGGek',
-			'G.yyy.G',
-		];
+		// Frog: hops across lily pads to the tapped pad (or surfaces from the
+		// water beside it), turns to face you and puffs its throat; when tapped
+		// it turns around and hops away (or dives back in). Drawn as seen from
+		// above at the water's angle. 7 x 6 each, small enough to sit on a pad.
+		type Facing = 'front' | 'right' | 'back' | 'left';
+		const FROG_SPRITES: Record<Facing, string[]> = {
+			// head and eyes towards you, back and folded legs behind
+			front: ['..oGo..', '.GGDGG.', 'GGDGDGG', 'oGGGGGo', 'keGGGek', 'G.yyy.G'],
+			// head to the right: eye on top, throat under the chin
+			right: ['....ek.', '.oGGGGo', 'GGDGDGG', 'GGGGGyy', 'oGGGGGo', 'GG..GG.'],
+			// facing away: the tops of the eyes, the rump and hind feet towards you
+			back: ['..eGe..', '.oGGGo.', 'GGDGDGG', 'GGGDGGG', 'oGGGGGo', 'GG...GG'],
+			left: [],
+		};
+		FROG_SPRITES.left = FROG_SPRITES.right.map((r) => [...r].reverse().join(''));
 		const FROG_COLOURS = { o: '#0f2a17', G: '#4f8a2b', D: '#3a6b20', y: '#c8d68a', e: '#cba432', k: '#0f2a17' };
 		const HOP = 330;
+		const TURN_STEP = 110;
 		/** longest hop, art pixels on screen */
 		const MAX_HOP = 16;
+		/** chance of the water route on the bottom-middle and edge pads */
+		const WATER_CHANCE = 0.5;
 		type Pt = { x: number; y: number };
+
+		// turning goes round through the side views, the short way
+		const AROUND: Facing[] = ['front', 'right', 'back', 'left'];
+		const facingFor = (a: Pt, b: Pt): Facing => {
+			const dx = b.x - a.x;
+			const dy = (b.y - a.y) / SURFACE_ASPECT; // on the water's surface
+			if (Math.abs(dy) > Math.abs(dx)) return dy < 0 ? 'back' : 'front';
+			return dx > 0 ? 'right' : 'left';
+		};
+		const turnSteps = (from: Facing, to: Facing): Facing[] => {
+			let i = AROUND.indexOf(from);
+			const j = AROUND.indexOf(to);
+			const d = (j - i + 4) % 4;
+			const dir = d === 3 || (d === 2 && Math.random() < 0.5) ? -1 : 1;
+			const steps: Facing[] = [];
+			while (i !== j) {
+				i = (i + dir + 4) % 4;
+				steps.push(AROUND[i]);
+			}
+			return steps;
+		};
 
 		/** a way from `from` to off-screen, landing only on lily pads (null if there is none) */
 		const padRoute = (from: Pt, v: ReturnType<typeof visible>): Pt[] | null => {
@@ -477,107 +504,152 @@
 			return null;
 		};
 
-		/** open water just beside a pad, on screen (for a frog with no pads to hop along) */
+		/** open water just beside a pad, on screen */
 		const waterBeside = (pad: Pad, v: ReturnType<typeof visible>): Pt => {
 			const xs = pad.pixels.map((p) => p.x);
 			const options = [
 				{ x: Math.min(...xs) - 4, y: pad.cy },
 				{ x: Math.max(...xs) + 5, y: pad.cy },
 				{ x: pad.cx, y: Math.max(...pad.pixels.map((p) => p.y)) + 4 },
-			].filter((p) => p.x > v.x0 + 1 && p.x < v.x1 - 1 && p.y < v.y1 - 1 && !isAbove(Math.floor(p.x), Math.floor(p.y)));
+			]
+				.filter((p) => p.x > v.x0 + 3 && p.x < v.x1 - 3 && p.y > v.y0 + 3 && p.y < v.y1 - 1)
+				.filter((p) => !isAbove(Math.floor(p.x), Math.floor(p.y)))
+				.sort(() => Math.random() - 0.5);
 			return options[0] ?? { x: pad.cx, y: pad.cy + 5 };
 		};
 
+		type FrogStep =
+			| { kind: 'surface' | 'dive'; at: Pt; dur: number }
+			| { kind: 'hop'; from: Pt; to: Pt; dur: number; land: boolean }
+			| { kind: 'turn'; facing: Facing; dur: number }
+			| { kind: 'sit'; dur: number };
+
 		const frog = (pad: Pad, t0: number, g0: Geom, ripples: [string, string]): Entity => {
-			const v0 = visible(g0);
 			const home = { x: pad.cx, y: pad.cy };
-			let hops: Pt[];
-			// arriving through the water (no pad route): it surfaces beside the pad first
-			let splashIn = false;
-			let splashOut = false;
-			const inRoute = padRoute(home, v0);
-			if (inRoute) hops = inRoute.reverse();
-			else {
-				const w = waterBeside(pad, v0);
-				hops = [w, home];
-				splashIn = true;
-				entities.push(ripple(Math.floor(w.x), Math.floor(w.y), t0, ripples));
+			const special = specialPad(pad, g0);
+			let facing: Facing = 'front';
+			let steps: FrogStep[] = [];
+			let stepT0 = t0;
+			let leaving = false;
+
+			/** hops along points, turning to face each hop first */
+			const hopsAlong = (points: Pt[], from: Facing, lastLands: boolean) => {
+				const out: FrogStep[] = [];
+				let f = from;
+				for (let i = 0; i < points.length - 1; i++) {
+					const want = facingFor(points[i], points[i + 1]);
+					for (const t of turnSteps(f, want)) out.push({ kind: 'turn', facing: t, dur: i ? 70 : TURN_STEP });
+					f = want;
+					const last = i === points.length - 2;
+					out.push({ kind: 'hop', from: points[i], to: points[i + 1], dur: HOP, land: !last || lastLands });
+				}
+				return { steps: out, facing: f };
+			};
+
+			// arriving: across the pads, or up out of the water beside the pad
+			{
+				const v = visible(g0);
+				const route = padRoute(home, v);
+				let plan: ReturnType<typeof hopsAlong>;
+				if (route && !(special && Math.random() < WATER_CHANCE)) {
+					const points = route.reverse();
+					facing = facingFor(points[0], points[1]);
+					plan = hopsAlong(points, facing, true);
+				} else {
+					const w = waterBeside(pad, v);
+					facing = facingFor(w, home);
+					plan = hopsAlong([w, home], facing, true);
+					plan.steps.unshift({ kind: 'surface', at: w, dur: 650 });
+				}
+				steps = plan.steps;
+				// settle facing you
+				for (const t of turnSteps(plan.facing, 'front')) steps.push({ kind: 'turn', facing: t, dur: TURN_STEP });
+				steps.push({ kind: 'sit', dur: Infinity });
 			}
-			let hop = 0;
-			let hopT0 = t0;
-			let state: 'in' | 'sit' | 'out' = 'in';
-			let sitT0 = 0;
-			let pos = hops[0];
+
+			let pos: Pt = { ...home };
 			let lift = 0;
+			/** 1 = out of the water, 0 = under it */
+			let shown = 1;
+			let sitT0 = 0;
+			let rippled: FrogStep | null = null;
+
 			const landOn = (p: Pt, now: number) => {
 				// the pad dips a little under the frog
 				const local = padAt(Math.floor(p.x), Math.floor(p.y));
 				if (local) entities.push(padBob(local, now));
 			};
+
 			return {
 				layer: 'back',
 				z: 4,
 				kind: 'frog',
-				waiting: () => state === 'sit',
+				waiting: () => !leaving && steps[0]?.kind === 'sit',
 				dismiss(now) {
-					const outRoute = padRoute(home, visible(g0));
-					if (outRoute) hops = outRoute;
-					else {
-						hops = [home, waterBeside(pad, visible(g0))];
-						splashOut = true;
-					}
-					hop = 0;
-					hopT0 = now;
-					state = 'out';
+					leaving = true;
+					const v = visible(g0);
+					const route = padRoute(home, v);
 					entities.push(padBob(pad, now));
+					if (route && !(special && Math.random() < WATER_CHANCE)) {
+						steps = hopsAlong(route, facing, false).steps;
+					} else {
+						const w = waterBeside(pad, v);
+						steps = [...hopsAlong([home, w], facing, false).steps, { kind: 'dive', at: w, dur: 500 }];
+					}
+					stepT0 = now;
 				},
 				update(now) {
-					if (state === 'sit') {
-						pos = { x: home.x, y: home.y + padDy(pad, now) };
-						lift = 0;
-						return true;
-					}
-					let t = (now - hopT0) / HOP;
-					while (t >= 1 && hop < hops.length - 1) {
-						hop++;
-						hopT0 += HOP;
-						t -= 1;
-						if (hop < hops.length - 1) landOn(hops[hop], hopT0);
-					}
-					if (hop >= hops.length - 1) {
-						if (state === 'out') {
-							if (splashOut) {
-								const w = hops[hops.length - 1];
-								entities.push(ripple(Math.floor(w.x), Math.floor(w.y), now, ripples));
-							}
-							return false;
+					// move through the steps that are finished
+					while (steps.length && now - stepT0 >= steps[0].dur) {
+						const done = steps.shift()!;
+						stepT0 += done.dur;
+						if (done.kind === 'turn') facing = done.facing;
+						if (done.kind === 'hop' && done.land) {
+							if (done.to === home) entities.push(padBob(pad, stepT0));
+							else landOn(done.to, stepT0);
 						}
-						state = 'sit';
-						sitT0 = now;
-						entities.push(padBob(pad, now));
-						pos = home;
-						return true;
+						if (steps[0]?.kind === 'sit') sitT0 = stepT0;
 					}
-					const a = hops[hop];
-					const b = hops[hop + 1];
-					pos = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
-					lift = Math.sin(Math.PI * t) * Math.min(6, 2 + Math.hypot(b.x - a.x, b.y - a.y) / 4);
+					const step = steps[0];
+					if (!step) return false;
+					const t = Math.min(1, (now - stepT0) / step.dur);
+					lift = 0;
+					shown = 1;
+					const atHome = Math.abs(pos.x - home.x) < 1 && Math.abs(pos.y - home.y) < 2;
+					if (step.kind === 'sit') pos = { x: home.x, y: home.y + padDy(pad, now) };
+					else if (step.kind === 'turn') {
+						facing = step.facing;
+						if (atHome) pos = { x: home.x, y: home.y + padDy(pad, now) }; // rides the pad's bob
+					}
+					else if (step.kind === 'hop') {
+						const { from: a, to: b } = step;
+						facing = facingFor(a, b);
+						pos = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+						lift = Math.sin(Math.PI * t) * Math.min(6, 2 + Math.hypot(b.x - a.x, b.y - a.y) / 4);
+					} else {
+						// surfacing / diving: a ripple, and the frog rises from (or sinks into) the water
+						pos = step.at;
+						shown = step.kind === 'surface' ? t : 1 - t;
+						if (rippled !== step) {
+							rippled = step;
+							entities.push(ripple(Math.floor(step.at.x), Math.floor(step.at.y), now, ripples));
+						}
+					}
 					return true;
 				},
 				draw(now, g) {
-					// fading up out of the water / down into it
-					const t = (now - hopT0) / HOP;
-					if (splashIn && state === 'in' && hop === 0 && t < 0.15) return;
-					if (splashOut && state === 'out' && hop === hops.length - 2 && t > 0.85) return;
+					if (shown <= 0.05) return;
 					const x = Math.round(pos.x) - 3;
 					const y = Math.round(pos.y) - 3;
 					if (lift > 0.5) {
 						// shadow on the water
 						for (let i = -2; i <= 2; i++) dot(g, Math.round(pos.x) + i, Math.round(pos.y) + 3, '#020d17');
 					}
-					const put = (px: number, py: number, c: string) => dot(g, px, py, c);
-					sprite(put, FROG, FROG_COLOURS, x, y - Math.round(lift));
-					if (state !== 'sit') return;
+					const water = shown < 1 ? hex(Math.max(0, colourAt(Math.floor(pos.x), Math.floor(pos.y)))) : '';
+					const level = Math.floor(shown * 4) / 4; // fade in steps, pixel-art style
+					const put = (px: number, py: number, c: string) => dot(g, px, py, shown < 1 ? mix(water, c, level) : c);
+					sprite(put, FROG_SPRITES[facing], FROG_COLOURS, x, y - Math.round(lift));
+					if (steps[0]?.kind !== 'sit' || leaving) return;
 					// throat (under the chin, towards us): puff up, hold, shrink, rest
 					const c = (now - sitT0) % 2600;
 					const k = c < 450 ? (c / 450) * 2 : c < 750 ? 2 : c < 1150 ? 2 - ((c - 750) / 400) * 2 : 0;
@@ -823,6 +895,58 @@
 				}
 			spotCache = { theme: id, spots };
 			return spots;
+		};
+
+		/** every lily pad (touching pads count as one), and which one each pixel belongs to */
+		type PadGroup = { n: number; x0: number; x1: number; y0: number; y1: number; cx: number };
+		let groupCache: { theme: string; ids: Int32Array; groups: PadGroup[] } | null = null;
+		const padGroups = () => {
+			const id = themeId();
+			if (groupCache?.theme === id) return groupCache;
+			const t = THEMES[id];
+			const a = artPixels();
+			if (!t?.pads || !a) return null;
+			const ids = new Int32Array(a.w * a.h).fill(-1);
+			const groups: PadGroup[] = [];
+			for (let i = 0; i < ids.length; i++) {
+				if (ids[i] >= 0 || !t.pads.has(a.px[i])) continue;
+				const pixels = padPixels(i % a.w, Math.floor(i / a.w), 100000);
+				const g: PadGroup = { n: pixels.length, x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity, cx: 0 };
+				for (const p of pixels) {
+					ids[p.y * a.w + p.x] = groups.length;
+					g.x0 = Math.min(g.x0, p.x);
+					g.x1 = Math.max(g.x1, p.x);
+					g.y0 = Math.min(g.y0, p.y);
+					g.y1 = Math.max(g.y1, p.y);
+					g.cx += p.x / pixels.length;
+				}
+				groups.push(g);
+			}
+			groupCache = { theme: id, ids, groups };
+			return groupCache;
+		};
+
+		/**
+		 * The pads where the frog sometimes comes and goes through the water:
+		 * the two lowest pads near the middle of the screen (above the title
+		 * card), and pads cut off by the edge of the screen.
+		 */
+		const specialPad = (pad: Pad, g: Geom) => {
+			const pg = padGroups();
+			const a = artPixels();
+			if (!pg || !a) return false;
+			const group = pg.groups[pg.ids[pad.pixels[0].y * a.w + pad.pixels[0].x]];
+			if (!group) return false;
+			const v = visible(g);
+			if (group.x0 <= v.x0 + 1 || group.x1 >= v.x1 - 2 || group.y0 <= v.y0 + 1) return true;
+			const header = document.querySelector('.home-header')?.getBoundingClientRect();
+			const cardTop = header ? (header.top * g.ratio - g.dy) / g.scale : v.y1;
+			const w = v.x1 - v.x0;
+			const middle = pg.groups
+				.filter((p) => p.n >= 10 && p.cx > v.x0 + w * 0.3 && p.cx < v.x0 + w * 0.7 && p.y0 > v.y0 + 1 && p.y1 < cardTop)
+				.sort((p, q) => q.y1 - p.y1)
+				.slice(0, 2);
+			return middle.includes(group);
 		};
 
 		const blossomsNear = (ax: number, ay: number) => {
