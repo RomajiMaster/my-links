@@ -73,7 +73,8 @@
 				base: string;
 				spot: string;
 				fin: string;
-				eye: string;
+				/** no eyes on a koi whose eyes don't read at this size */
+				eye?: string;
 				pattern: 'kohaku' | 'gold';
 				/** rise from the depths nearby (fading up from this water colour) instead of swimming in from off-screen */
 				riseFrom?: string;
@@ -91,7 +92,7 @@
 			blossoms: set(0xa5c4ec, 0x738fc3, 0xe5f0ff, 0xcfe0fe, 0x0a2c52),
 			above: set(0xa5c4ec, 0x738fc3, 0xe5f0ff, 0xcfe0fe, 0x0a2c52),
 			ripple: ['#cfe0fe', '#61afb7'],
-			koi: { base: '#e9cb5b', spot: '#c9ac68', fin: '#9d9b74', eye: '#0a2c52', pattern: 'gold' },
+			koi: { base: '#e9cb5b', spot: '#c9ac68', fin: '#9d9b74', pattern: 'gold' },
 		},
 	};
 	const PETALS = set(0xa5c4ec, 0xe5f0ff, 0xcfe0fe);
@@ -313,7 +314,57 @@
 			};
 		};
 
-		// Koi: swims to a point, looks around, darts away
+		// Koi body plan, seen from above. u = distance back from the nose along
+		// the water, in art pixels; t = u / L; widths are half-widths on screen.
+		/** where the narrow tail stalk ends and the tail fin begins (t) */
+		const KOI_STALK_END = 0.84;
+		/** tip of the tail fin (t), a little past the body length */
+		const KOI_TAIL_END = 1.04;
+		/** how deep the koi's body is, for its width (a koi is a little deeper than wide) */
+		const KOI_DEPTH = 1.25;
+		/** how low on the body the side fins sit, for its depth (-1 = at the belly) */
+		const KOI_FIN_LOW = -0.5;
+		/** how long one unit straight up out of the water looks on screen, from the
+		 * pond's viewing angle (the surface is squashed to SURFACE_ASPECT) */
+		const UP_ON_SCREEN = Math.sqrt(1 - SURFACE_ASPECT ** 2);
+		/** half-width of the slim stalk just before the tail */
+		const KOI_STALK = 0.65;
+		/** the tip of the nose (u): a little ahead of the head's position */
+		const KOI_NOSE = -0.8;
+		/** a slim torpedo: a rounded head, the widest part just behind it, then a
+		 * long taper. `fore` is how long one unit along the body looks on screen
+		 * (1 across the screen, down to SURFACE_ASPECT up or down it). */
+		const koiHalfWidth = (u: number, L: number, fore: number) => {
+			const R = 1.6; // widest half-width
+			// the head's curve spans at least ~3 rows of pixels on screen, so the nose
+			// stays rounded even when the koi swims up or down the screen
+			const head = Math.max(2.1, 3.2 / fore);
+			const C = KOI_NOSE + head; // where the head's curve meets the widest part
+			// (at least one pixel at the very tip, so the nose never goes missing)
+			if (u < C) return Math.max(0.55, R * (1 - ((C - u) / head) ** 2));
+			const t = u / L;
+			if (t < 0.75) return KOI_STALK + (R - KOI_STALK) * (1 - (Math.max(0, u - C) / (0.75 * L - C)) ** 1.7);
+			if (t < KOI_STALK_END) return KOI_STALK;
+			return -1; // the tail fin is drawn by koiTail
+		};
+		const inTri = (px: number, py: number, ax: number, ay: number, bx: number, by: number, cx: number, cy: number) => {
+			const d1 = (px - bx) * (ay - by) - (ax - bx) * (py - by);
+			const d2 = (px - cx) * (by - cy) - (bx - cx) * (py - cy);
+			const d3 = (px - ax) * (cy - ay) - (cx - ax) * (py - ay);
+			return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0));
+		};
+		/** short pectoral fins just behind the head: a pixel or so either side */
+		const koiFin = (u: number, av: number, paddle: number) =>
+			inTri(u, av, 1.6, 0.9, 3.6, 0.9, 4.2 + paddle * 0.3, 2.6 + paddle * 0.5);
+		/** a small, closed tail fan: widens from the stalk, rounded off at the end */
+		const koiTail = (t: number, av: number) => {
+			const f = (t - KOI_STALK_END) / (KOI_TAIL_END - KOI_STALK_END);
+			if (f < 0 || f > 1) return false;
+			const w = KOI_STALK + 0.75 * Math.sin((Math.min(1, f * 1.25) * Math.PI) / 2);
+			return av <= (f > 0.8 ? w * (1 - (f - 0.8) * 1.5) : w);
+		};
+
+		// Koi: swims to a point, looks around and hovers there; the next tap sends it off
 		const koi = (tx: number, ty: number, t0: number, g0: Geom): Entity => {
 			const theme = THEMES[themeId()];
 			const look = theme.koi;
@@ -365,10 +416,73 @@
 			let since = t0;
 			let lookHeading = 0;
 			let outHeading = 0;
-			const turn = (to: number, max: number) => {
+			/** when the tail last kicked, and how long one kick (a full sweep) takes */
+			let kickAt = t0;
+			const KICK_MS = 280;
+			/** while hovering the body stays straight and still, drifting slowly a
+			 * little forward and back (like the big koi in the art); only the fins move */
+			const hover = (now: number) => {
+				const e = now - since;
+				const f = Math.sin(e / 1100) * 0.6 * Math.min(1, e / 1000);
+				return { x: Math.cos(lookHeading) * f, y: Math.sin(lookHeading) * f };
+			};
+			/** tightest turn, as a radius on the water: about a fifth of the body, so a
+			 * sharp turn bends the body into a C instead of spinning it on the spot */
+			const MIN_RADIUS = 2.5;
+			const turn = (to: number, max: number, dt: number) => {
 				let d = to - heading;
 				d = Math.atan2(Math.sin(d), Math.cos(d));
-				heading += Math.max(-max, Math.min(max, d));
+				const most = Math.max(1.5, Math.min(max, speed / MIN_RADIUS)) * dt;
+				heading += Math.max(-most, Math.min(most, d));
+			};
+			// The spine follows the head: where the head has been, newest first.
+			// The body is laid along this path, so it curves through turns.
+			const BODY = L * KOI_TAIL_END + 0.5;
+			const STEP = 0.5;
+			const trail: { x: number; y: number }[] = [];
+			for (let s = STEP; s <= BODY + STEP; s += STEP) trail.push({ x: hx + Math.cos(a) * s, y: hy + Math.sin(a) * s });
+			const record = () => {
+				if (Math.hypot(hx - trail[0].x, hy - trail[0].y) < STEP) return;
+				trail.unshift({ x: hx, y: hy });
+				let len = 0;
+				for (let i = 1; i < trail.length; i++) {
+					len += Math.hypot(trail[i].x - trail[i - 1].x, trail[i].y - trail[i - 1].y);
+					if (len > BODY + 2) {
+						trail.length = i + 1;
+						break;
+					}
+				}
+			};
+			/** the spine, nose first: points every `ds` along the head's path */
+			const SEGS = 14;
+			const ds = BODY / SEGS;
+			const spine = () => {
+				const pts = [{ x: hx, y: hy }];
+				let ax = hx;
+				let ay = hy;
+				let need = ds;
+				for (const q of trail) {
+					let d = Math.hypot(q.x - ax, q.y - ay);
+					while (d >= need && pts.length <= SEGS) {
+						ax += ((q.x - ax) * need) / d;
+						ay += ((q.y - ay) * need) / d;
+						pts.push({ x: ax, y: ay });
+						d -= need;
+						need = ds;
+					}
+					need -= d;
+					ax = q.x;
+					ay = q.y;
+					if (pts.length > SEGS) break;
+				}
+				// a short trail (only just started): carry on straight
+				while (pts.length <= SEGS) {
+					const p = pts[pts.length - 1];
+					const o = pts[pts.length - 2] ?? { x: p.x - Math.cos(heading), y: p.y - Math.sin(heading) };
+					const l = Math.hypot(p.x - o.x, p.y - o.y) || 1;
+					pts.push({ x: p.x + ((p.x - o.x) * ds) / l, y: p.y + ((p.y - o.y) * ds) / l });
+				}
+				return pts;
 			};
 			return {
 				layer: 'back',
@@ -383,69 +497,316 @@
 						const dx = Tx - hx;
 						const dy = Ty - hy;
 						const dist = Math.hypot(dx, dy);
-						turn(Math.atan2(dy, dx), 2.6 * dt);
+						turn(Math.atan2(dy, dx), 2.6, dt);
 						const want = dist > 14 ? 36 : Math.max(3, dist * 2.4);
 						speed += (want - speed) * Math.min(1, dt * 3);
-						if (dist < 1.2) {
+						// (or, if it keeps circling the spot, close enough)
+						if (dist < 1.2 || now - since > 8000) {
 							state = 'look';
 							since = now;
 							lookHeading = heading;
 						}
 					} else if (state === 'look') {
+						// inspect the spot, then hover there until the next tap
 						speed *= 0.85;
-						heading = lookHeading + Math.sin((now - since) / 170) * 0.22;
-						if (now - since > 1100) {
-							state = 'out';
-							outHeading = heading + Math.PI + (Math.random() - 0.5) * 1.4;
-						}
+						// the body eases out of whatever curve it arrived in, into a straight
+						// line behind the head (left bent, it looks like a hook or a seahorse)
+						const k = Math.min(1, dt * 2.5);
+						trail.forEach((p, i) => {
+							p.x += (hx - Math.cos(lookHeading) * (i + 1) * STEP - p.x) * k;
+							p.y += (hy - Math.sin(lookHeading) * (i + 1) * STEP - p.y) * k;
+						});
 					} else {
-						turn(outHeading, 7 * dt);
-						speed = Math.min(80, speed + 140 * dt);
+						// a flick of the tail: it builds speed through the turn
+						turn(outHeading, 7, dt);
+						speed = Math.min(80, speed + 110 * dt);
 						const sv = visible(g);
 						const v = { x0: sv.x0, x1: sv.x1, y0: sv.y0 / K, y1: sv.y1 / K };
-						if (hx < v.x0 - L - 3 || hx > v.x1 + L + 3 || hy < v.y0 - L - 3 || hy > v.y1 + L + 3) return false;
+						if (hx < v.x0 - L - 6 || hx > v.x1 + L + 6 || hy < v.y0 - L - 6 || hy > v.y1 + L + 6) return false;
 					}
-					hx += Math.cos(heading) * speed * dt;
-					hy += Math.sin(heading) * speed * dt;
-					phase += dt * (state === 'look' ? 4 : 5 + speed * 0.3);
+					// kick and glide: one sweep of the tail surges it forward, then it
+					// coasts with the tail still until the next kick
+					let surge = 1;
+					if (state === 'look') phase += dt * 2;
+					else {
+						if (now - kickAt > (state === 'out' ? 420 : state === 'rise' ? 1000 : 700)) kickAt = now;
+						const age = now - kickAt;
+						phase += age < KICK_MS ? (dt * 1000 * Math.PI * 2) / KICK_MS : dt;
+						surge = 0.55 + 0.9 * Math.exp(-age / 350);
+					}
+					hx += Math.cos(heading) * speed * surge * dt;
+					hy += Math.sin(heading) * speed * surge * dt;
+					record();
+					if (state === 'look') return true;
+					if (state === 'out') return now - since < 10000;
 					return now - t0 < 30000;
+				},
+				waiting: () => state === 'look',
+				dismiss(now) {
+					// keep where the hover had drifted to, then swim off in any
+					// direction (only sometimes straight back the way it came)
+					const d = hover(now);
+					hx += d.x;
+					hy += d.y;
+					for (const p of trail) {
+						p.x += d.x;
+						p.y += d.y;
+					}
+					state = 'out';
+					since = now;
+					kickAt = now;
+					heading = lookHeading;
+					outHeading = heading + (Math.random() * 2 - 1) * Math.PI;
+					speed = Math.max(speed, 10);
+				},
+				draw(now, g) {
+					const pts = spine();
+					const drift = state === 'look' ? hover(now) : { x: 0, y: 0 };
+					// each spine segment, nose to tail: start (on the water), unit
+					// direction (on the water) and forward direction as seen on screen
+					const segs = [];
+					let bx0 = Infinity;
+					let bx1 = -Infinity;
+					let by0 = Infinity;
+					let by1 = -Infinity;
+					for (let i = 0; i < SEGS; i++) {
+						const p = pts[i];
+						const q = pts[i + 1];
+						const l = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+						const dx = (q.x - p.x) / l;
+						const dy = (q.y - p.y) / l;
+						const sl = Math.hypot(dx, dy * K) || 1;
+						const x = p.x + drift.x;
+						const y = p.y + drift.y;
+						const fx = -dx / sl;
+						const fy = (-dy * K) / sl;
+						// Seen from the pond's viewing angle, measured across the body on
+						// screen (along p = (-fy, fx)): how long one unit sideways on the
+						// water looks (lat: 1 swimming up or down the screen, K swimming
+						// across it), and how long one unit straight up out of the water
+						// looks (up: 0 swimming up or down, about 0.87 swimming across)
+						const lat = Math.abs(-dy * -fy + dx * K * fx);
+						const up = -UP_ON_SCREEN * fx;
+						segs.push({ x, y, dx, dy, fx, fy, lat, up });
+						bx0 = Math.min(bx0, x, q.x + drift.x);
+						bx1 = Math.max(bx1, x, q.x + drift.x);
+						by0 = Math.min(by0, y * K, (q.y + drift.y) * K);
+						by1 = Math.max(by1, y * K, (q.y + drift.y) * K);
+					}
+					// the tail only sweeps much during a kick; gliding, it barely moves
+					const stroke = now - kickAt < KICK_MS ? Math.sin((Math.PI * (now - kickAt)) / KICK_MS) : 0;
+					const amp = state === 'look' ? 0 : 0.15 + 0.55 * stroke;
+					// hovering: only the tail fin undulates, slowly
+					const finWave = state === 'look' ? Math.sin(phase) * 0.4 : 0;
+					// how long the head looks on screen (it shortens swimming up or down)
+					const fore = Math.hypot(segs[0].dx, segs[0].dy * K);
+					// the side fins sit just behind the head, so they move back when it looks longer
+					const finBack = Math.max(0, 3.2 / fore - 2.1);
+					// pectoral fins paddle gently, a little more while hovering
+					const paddle = Math.sin(phase * 0.8) * (state === 'look' ? 0.5 : 0.25);
+					for (let y = Math.floor(by0 - 6); y <= Math.ceil(by1 + 6); y++)
+						for (let x = Math.floor(bx0 - 6); x <= Math.ceil(bx1 + 6); x++) {
+							// this screen pixel's centre, on screen and on the water's surface plane
+							const px = x + 0.5;
+							const py = y + 0.5;
+							const wy = py / K;
+							// the nearest part of the spine. Length is measured on the water
+							// (so it shortens when swimming up or down the screen); width is
+							// measured on screen, because from above at an angle we also see
+							// the body's depth
+							let u = 0;
+							let v = 0;
+							let lat = 1;
+							let up = 0;
+							let best = Infinity;
+							for (let i = 0; i < SEGS; i++) {
+								const s = segs[i];
+								let along = (px - s.x) * s.dx + (wy - s.y) * s.dy;
+								if (i > 0) along = Math.max(0, along);
+								if (i < SEGS - 1) along = Math.min(ds, along);
+								const ox = px - (s.x + s.dx * along);
+								const oy = py - (s.y + s.dy * along) * K;
+								const d = ox * ox + oy * oy;
+								if (d < best) {
+									best = d;
+									u = i * ds + along;
+									v = -ox * s.fy + oy * s.fx;
+									lat = s.lat;
+									up = s.up;
+								}
+							}
+							if (u < KOI_NOSE || u > L * KOI_TAIL_END) continue;
+							const t = Math.max(0, u / L);
+							// the tail swings sideways on the water, so it looks smaller
+							// swimming across the screen
+							v -= lat * amp * Math.sin(phase - t * 3.2) * t ** 1.5;
+							if (t > KOI_STALK_END) v -= lat * finWave * ((t - KOI_STALK_END) / (KOI_TAIL_END - KOI_STALK_END));
+							const av = Math.abs(v);
+							const hw = koiHalfWidth(u, L, fore);
+							// The body is an oval in cross-section (KOI_DEPTH deep for its width):
+							// from the side we see its depth, from above its width: hw * reach
+							const reach = Math.hypot(lat, KOI_DEPTH * up);
+							let finPx = false;
+							if (av > hw * reach) {
+								// fins lie flat, near the water's surface: sideways on the water,
+								// so they are squashed swimming across the screen. The side fins
+								// sit low on the body: the near one shows below it, the far one
+								// is hidden behind it
+								if (t >= KOI_STALK_END) finPx = koiTail(t, av / lat);
+								else {
+									const low = KOI_FIN_LOW * KOI_DEPTH * up;
+									finPx = koiFin(u - finBack, (v - low) / lat, paddle) || koiFin(u - finBack, -(v - low) / lat, paddle);
+								}
+								if (!finPx) continue;
+							}
+							if (isAbove(x, y)) continue;
+							// Which part of the round body this pixel shows: the angle a round
+							// its cross-section, 90 degrees = along the top of its back. Of the
+							// two points that line up on screen, we see the upper one.
+							const a0 = Math.atan2(KOI_DEPTH * up, lat);
+							const c = Math.acos(Math.max(-1, Math.min(1, v / (hw * reach))));
+							const a = Math.sin(a0 + c) >= Math.sin(a0 - c) ? a0 + c : a0 - c;
+							// across the back, as seen from straight above (-hw..hw), and how
+							// much this pixel faces up (1 on top of the back, 0 on the flank)
+							const side = Math.cos(a) * hw;
+							const top = Math.sin(a);
+							const aside = Math.abs(side);
+							let colour = look.base;
+							if (finPx) colour = look.fin;
+							else if (look.eye && u > 0.2 && u < 1.3 && aside > hw - 0.75) colour = look.eye;
+							else if (t > 0.3 && t < 0.62 && aside < 0.45) colour = mix(look.base, look.fin, 0.6); // dorsal fin
+							else if (look.pattern === 'kohaku' && (t < 0.08 || Math.sin(u * 1.2 + 0.4) + Math.cos(side * 1.8) > 0.8))
+								colour = look.spot;
+							else if (look.pattern === 'gold' && aside < 0.55 && t > 0.1) colour = look.spot;
+							// the flank turning away from the light is a little darker
+							if (!finPx && top < 0.3) colour = mix(colour, '#000000', 0.16);
+							// rising: start as a dark shape in the deep water, brighten in steps
+							if (surfaced < 1 && look.riseFrom) colour = mix(look.riseFrom, colour, Math.floor(surfaced * 5) / 5);
+							dot(g, x, y, colour);
+						}
+				},
+			};
+		};
+
+		// Big shadow: now and then, after the koi has shown itself once, something
+		// much larger comes instead. Only a dark, shapeless mass deep under the
+		// water, its edge always slowly shifting, so you can never quite make out
+		// what it is. It rises from the depths under the spot (growing and
+		// darkening), lingers there spread wide, then sinks away again as it
+		// drifts off, drawing out long as it starts to move.
+		const SHADOW_CHANCE = 0.12;
+		const bigShadow = (tx: number, ty: number, t0: number, g0: Geom): Entity => {
+			const K = SURFACE_ASPECT;
+			/** half-length on the water while moving */
+			const LEN = 26;
+			const Tx = tx + 0.5;
+			const Ty = (ty + 0.5) / K;
+			const RISE_MS = 3000;
+			const LINGER_MS = 3200;
+			const SINK_MS = 3200;
+			// it comes up a little short of the spot, drifting slowly onto it
+			let heading = Math.random() * Math.PI * 2;
+			let x = Tx - Math.cos(heading) * 4;
+			let y = Ty - Math.sin(heading) * 4;
+			let speed = 4 / (RISE_MS / 1000);
+			let state: 'up' | 'look' | 'down' = 'up';
+			let since = t0;
+			let outHeading = 0;
+			/** 0 = drawn out (moving), 1 = spread wide (lingering) */
+			let spread = 1;
+			/** 0 = deep down (unseen), 1 = as near the surface as it comes */
+			let rise = 0;
+			/** drives the slowly shifting edge: faster while it moves */
+			let churn = Math.random() * 100;
+			const seed = Math.random() * Math.PI * 2;
+			const turn = (to: number, rate: number, dt: number) => {
+				let d = to - heading;
+				d = Math.atan2(Math.sin(d), Math.cos(d));
+				heading += Math.max(-rate * dt, Math.min(rate * dt, d));
+			};
+			/** how far the edge reaches in direction th (1 = the plain oval) */
+			const edge = (th: number, c: number) =>
+				1 +
+				0.13 * Math.sin(2 * th + c * 0.5 + seed) +
+				0.1 * Math.sin(3 * th - c * 0.8 + seed * 2) +
+				0.07 * Math.sin(5 * th + c * 1.3) +
+				0.04 * Math.sin(8 * th - c * 1.9 + seed);
+			return {
+				layer: 'back',
+				z: 0,
+				kind: 'shadow',
+				update(now, dt, g) {
+					const e = now - since;
+					if (state === 'up') {
+						// ease up out of the dark
+						const f = Math.min(1, e / RISE_MS);
+						rise = 1 - (1 - f) ** 2;
+						if (f >= 1) {
+							state = 'look';
+							since = now;
+						}
+					} else if (state === 'look') {
+						speed *= 1 - Math.min(1, dt * 1.5);
+						if (e > LINGER_MS) {
+							state = 'down';
+							since = now;
+							// far too big to turn sharply: off to one side or straight on
+							outHeading = heading + (Math.random() * 2 - 1) * (Math.PI / 2);
+						}
+					} else {
+						// sink back into the deep while starting to move off
+						turn(outHeading, 0.6, dt);
+						speed = Math.min(14, speed + 6 * dt);
+						const f = Math.min(1, e / SINK_MS);
+						rise = 1 - f * f;
+						if (f >= 1) return false;
+					}
+					spread += ((state === 'down' ? 0.3 : 1) - spread) * Math.min(1, dt * 1.2);
+					x += Math.cos(heading) * speed * dt;
+					y += Math.sin(heading) * speed * dt;
+					churn += dt * (0.8 + speed * 0.06);
+					return true;
 				},
 				draw(_now, g) {
 					const cx = Math.cos(heading);
 					const cy = Math.sin(heading);
-					// the body's direction as seen on screen
+					// the direction of travel as seen on screen
 					const sl = Math.hypot(cx, cy * K);
 					const sx = cx / sl;
 					const sy = (cy * K) / sl;
-					const amp = state === 'look' ? 0.5 : 1.1;
-					const bx0 = Math.floor(hx - L - 3);
-					const by0 = Math.floor(hy * K - L - 3);
-					for (let y = by0; y <= by0 + 2 * L + 6; y++)
-						for (let x = bx0; x <= bx0 + 2 * L + 6; x++) {
-							// this screen pixel's centre, on the water's surface plane
-							const rx = x + 0.5 - hx;
-							const ry = (y + 0.5) / K - hy;
-							// length is measured on the water (so it shortens when swimming
-							// up or down the screen); width is measured on screen, because
-							// from above at an angle we also see the body's depth
-							const u = -(rx * cx + ry * cy); // distance back from the nose
-							if (u < -0.3 || u > L) continue;
-							const t = Math.max(0, u / L);
-							const v = -rx * sy + (y + 0.5 - hy * K) * sx - amp * Math.sin(phase - t * 3.2) * t ** 1.5;
-							const hw =
-								t < 0.12 ? 0.8 + t * 9 : t < 0.7 ? 1.9 - (t - 0.12) * 2.2 : t < 0.82 ? 0.55 : 0.55 + (t - 0.82) * 9;
-							const fin = t > 0.2 && t < 0.3 && Math.abs(v) <= hw + 1.3;
-							if (Math.abs(v) > hw && !fin) continue;
-							if (isAbove(x, y)) continue;
-							let colour = look.base;
-							if (t > 0.82 || Math.abs(v) > hw) colour = look.fin;
-							else if (t < 0.1 && Math.abs(v) > 0.7) colour = look.eye;
-							else if (look.pattern === 'kohaku' && (t < 0.08 || Math.sin(u * 1.2 + 0.4) + Math.cos(v * 1.8) > 0.8))
-								colour = look.spot;
-							else if (look.pattern === 'gold' && Math.abs(v) < 0.55 && t > 0.1) colour = look.spot;
-							// rising: start as a dark shape in the deep water, brighten in steps
-							if (surfaced < 1 && look.riseFrom) colour = mix(look.riseFrom, colour, Math.floor(surfaced * 5) / 5);
-							dot(g, x, y, colour);
+					// deeper down it looks smaller, and fainter (in steps, like the art's shading)
+					const near = 0.6 + 0.4 * rise;
+					const fade = Math.ceil(rise * 5) / 5;
+					if (fade <= 0) return;
+					const len = LEN * (1 - 0.25 * spread) * near;
+					// half-width on screen: drawn out while moving, wide while lingering
+					const wid = (6 + 7 * spread) * near;
+					const r = Math.ceil(Math.max(len, wid) * 1.35 + 2);
+					const x0 = Math.floor(x);
+					const y0 = Math.floor(y * K);
+					for (let py = y0 - r; py <= y0 + r; py++)
+						for (let px = x0 - r; px <= x0 + r; px++) {
+							const rx = px + 0.5 - x;
+							const ry = (py + 0.5) / K - y;
+							const a = (rx * cx + ry * cy) / len; // along the way it moves
+							const b = (-rx * sy + (py + 0.5 - y * K) * sx) / wid; // across
+							const rho = Math.hypot(a, b);
+							if (rho > 1.35) continue;
+							const th = Math.atan2(b, a);
+							const d = rho / edge(th, churn);
+							if (d > 1) continue;
+							// darkest in a core that drifts about on its own, fading outwards
+							const core = Math.hypot(a - 0.15 * Math.sin(churn * 0.7), b - 0.2 * Math.cos(churn * 0.5 + seed));
+							const depth = core < 0.45 ? 0.55 : d < 0.75 ? 0.42 : 0.28;
+							// a dithered rim so the edge reads soft
+							if (d > 0.88 && (px + py) % 2) continue;
+							if (isAbove(px, py)) continue;
+							// darken the water that is there, so it shows on light and dark ponds alike
+							const under = colourAt(px, py);
+							if (under < 0) continue;
+							// only the water: the painted koi swim above it, so they stay as they are
+							if ((under & 255) < (under >> 16) + 12) continue;
+							dot(g, px, py, mix(hex(under), '#000000', depth * fade));
 						}
 				},
 			};
@@ -1006,6 +1367,8 @@
 			return true;
 		};
 		const active = (kind: string) => entities.some((e) => e.kind === kind);
+		/** the koi has come at least once since the page loaded */
+		let koiSeen = false;
 
 		document.addEventListener('pointerdown', (event) => {
 			if (!touchScreen.matches || !event.isPrimary) return;
@@ -1056,7 +1419,11 @@
 
 			// anything else counts as water
 			entities.push(ripple(ax, ay, now, theme.ripple));
-			if (third('water', now) && !active('koi')) entities.push(koi(ax, ay, now, g));
+			if (third('water', now) && !active('koi') && !active('shadow')) {
+				// once the koi has been seen, sometimes something bigger comes instead
+				entities.push(koiSeen && Math.random() < SHADOW_CHANCE ? bigShadow(ax, ay, now, g) : koi(ax, ay, now, g));
+				koiSeen = true;
+			}
 			kick();
 		});
 
