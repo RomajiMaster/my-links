@@ -1,0 +1,1473 @@
+---
+/**
+ * Touch-screen easter eggs, drawn on transparent layers over the
+ * background art. The artwork itself is never changed. Only active on
+ * touch screens under 1024px wide.
+ *
+ *   b16, b26  tap the water: ripple.
+ *             3 water taps: a koi swims up to the last ripple, looks, darts off
+ *             (in b16 it rises from the deep water nearby; in b26 it swims in).
+ *   b16       tap a lily pad: it bobs.
+ *             3 lily pad taps: a frog hops onto it and puffs its throat;
+ *             the next tap sends it hopping away.
+ *   b26       tap the blossoms: a few petals fall and vanish.
+ *   cc01      3 taps: a dragonfly lands on the title card's top-right corner;
+ *             the next tap sends it flying off.
+ *
+ * Taps on links, the title card and the credit don't count.
+ */
+---
+
+<canvas class="eggs eggs--back" aria-hidden="true"></canvas>
+<canvas class="eggs eggs--front" aria-hidden="true"></canvas>
+
+<style>
+	.eggs {
+		position: fixed;
+		inset: 0;
+		display: block;
+		width: 100%;
+		height: 100%;
+		pointer-events: none;
+	}
+
+	/* just above the art (same layer, later in the page), under the links */
+	.eggs--back {
+		z-index: -1;
+	}
+
+	/* over everything, so the dragonfly can sit on the title card */
+	.eggs--front {
+		z-index: 10;
+	}
+</style>
+
+<script>
+	type Layout = { dx: number; dy: number; scale: number; iw: number; ih: number; cw: number; ch: number; smooth: boolean };
+	type Geom = Layout & { ratio: number };
+	type Px = { x: number; y: number; c: number };
+	type Pad = { pixels: Px[]; cx: number; cy: number; under: string };
+
+	const set = (...c: number[]) => new Set(c);
+	const hex = (n: number) => '#' + n.toString(16).padStart(6, '0');
+	/** blend two #rrggbb colours: t = 0 gives a, 1 gives b */
+	const mix = (a: string, b: string, t: number) => {
+		const p = parseInt(a.slice(1), 16);
+		const q = parseInt(b.slice(1), 16);
+		const ch = (s: number) => Math.round(((p >> s) & 255) * (1 - t) + ((q >> s) & 255) * t) << s;
+		return hex(ch(16) | ch(8) | ch(0));
+	};
+
+	// Colours come from each artwork's own palette.
+	const THEMES: Record<
+		string,
+		{
+			/** pixels that sit above the water: fish and ripples pass under them */
+			above: Set<number>;
+			pads?: Set<number>;
+			/** flowers on the pads: they move with their pad */
+			padExtras?: Set<number>;
+			blossoms?: Set<number>;
+			ripple: [string, string];
+			koi: {
+				base: string;
+				spot: string;
+				fin: string;
+				/** no eyes on a koi whose eyes don't read at this size */
+				eye?: string;
+				pattern: 'kohaku' | 'gold';
+				/** rise from the depths nearby (fading up from this water colour) instead of swimming in from off-screen */
+				riseFrom?: string;
+			};
+		}
+	> = {
+		b16: {
+			pads: set(0x078f4a, 0x06684d, 0x0ab855, 0x29d555),
+			padExtras: set(0xecffec, 0xa0b1b1, 0xc3cecb),
+			above: set(0x078f4a, 0x06684d, 0x0ab855, 0x29d555, 0xecffec, 0xa0b1b1, 0xc3cecb, 0x007bff),
+			ripple: ['#6aa3b3', '#437c8e'],
+			koi: { base: '#ecffec', spot: '#ec4556', fin: '#a0b1b1', eye: '#4e0627', pattern: 'kohaku', riseFrom: '#031728' },
+		},
+		b26: {
+			blossoms: set(0xa5c4ec, 0x738fc3, 0xe5f0ff, 0xcfe0fe, 0x0a2c52),
+			above: set(0xa5c4ec, 0x738fc3, 0xe5f0ff, 0xcfe0fe, 0x0a2c52),
+			ripple: ['#cfe0fe', '#61afb7'],
+			koi: { base: '#e9cb5b', spot: '#c9ac68', fin: '#9d9b74', pattern: 'gold' },
+		},
+	};
+	const PETALS = set(0xa5c4ec, 0xe5f0ff, 0xcfe0fe);
+
+	const art = document.querySelector('pixel-art-canvas') as (HTMLElement & { layout?: Layout; currentImage?: ImageBitmap }) | null;
+	const back = document.querySelector<HTMLCanvasElement>('.eggs--back');
+	const front = document.querySelector<HTMLCanvasElement>('.eggs--front');
+	const touchScreen = window.matchMedia('(max-width: 1023.98px) and (pointer: coarse)');
+
+	if (art && back && front) {
+		const bctx = back.getContext('2d')!;
+		const fctx = front.getContext('2d')!;
+
+		const themeId = () => document.documentElement.dataset.theme ?? '';
+
+		const geom = (): Geom | null => {
+			const L = art.layout;
+			if (!L) return null;
+			const w = art.getBoundingClientRect().width || 1;
+			return { ...L, ratio: L.cw / w };
+		};
+
+		// ---- the art's own pixels (pixel-art themes only) ----
+		let cache: { img: ImageBitmap; px: Uint32Array; w: number; h: number } | null = null;
+		const artPixels = () => {
+			const img = art.currentImage;
+			if (!img) return null;
+			if (cache?.img === img) return cache;
+			const { width: w, height: h } = img;
+			const c = document.createElement('canvas');
+			c.width = w;
+			c.height = h;
+			const x = c.getContext('2d', { willReadFrequently: true })!;
+			x.drawImage(img, 0, 0);
+			const d = x.getImageData(0, 0, w, h).data;
+			const px = new Uint32Array(w * h);
+			for (let i = 0; i < px.length; i++) px[i] = (d[i * 4] << 16) | (d[i * 4 + 1] << 8) | d[i * 4 + 2];
+			cache = { img, px, w, h };
+			return cache;
+		};
+		const colourAt = (x: number, y: number) => {
+			const a = artPixels();
+			if (!a || x < 0 || y < 0 || x >= a.w || y >= a.h) return -1;
+			return a.px[y * a.w + x];
+		};
+		const isAbove = (x: number, y: number) => {
+			const t = THEMES[themeId()];
+			return !!t && t.above.has(colourAt(x, y));
+		};
+
+		/** the part of the art on screen, in art pixels */
+		const visible = (g: Geom) => ({
+			x0: -g.dx / g.scale,
+			y0: -g.dy / g.scale,
+			x1: (g.cw - g.dx) / g.scale,
+			y1: (g.ch - g.dy) / g.scale,
+		});
+
+		/** one art pixel on the back layer */
+		const dot = (g: Geom, x: number, y: number, colour: string) => {
+			bctx.fillStyle = colour;
+			bctx.fillRect(g.dx + x * g.scale, g.dy + y * g.scale, g.scale, g.scale);
+		};
+
+		/** draws a sprite of strings; each letter looks up a colour, '.' is empty */
+		const sprite = (
+			put: (x: number, y: number, c: string) => void,
+			rows: string[],
+			colours: Record<string, string>,
+			ox: number,
+			oy: number,
+			flip = false,
+			width = rows[0].length,
+		) => {
+			rows.forEach((row, y) => {
+				for (let x = 0; x < row.length; x++) {
+					const c = colours[row[x]];
+					if (c) put(ox + (flip ? width - 1 - x : x), oy + y, c);
+				}
+			});
+		};
+
+		// ---- entities ----
+		interface Entity {
+			layer: 'back' | 'front';
+			z: number;
+			update(now: number, dt: number, g: Geom): boolean; // false = finished
+			draw(now: number, g: Geom): void;
+			/** set when the entity is waiting for a tap to leave */
+			waiting?: () => boolean;
+			dismiss?: (now: number) => void;
+			kind?: string;
+		}
+		let entities: Entity[] = [];
+
+		// Ripple: two rings spreading from the tap.
+		// The water is seen at an angle: round things on it (lily pads in b16,
+		// floating petals in b26) measure about half as tall as they are wide,
+		// i.e. we look down at roughly 30 degrees, so circles become ellipses
+		// with this height-to-width ratio.
+		const SURFACE_ASPECT = 0.5;
+		// rings are drawn on a half-size grid so their line is half an art pixel thick
+		const SUB = 2;
+		const ripple = (x: number, y: number, t0: number, colours: [string, string]): Entity => ({
+			layer: 'back',
+			z: 2,
+			update: (now) => now - t0 < 1150,
+			draw(now, g) {
+				const k = SURFACE_ASPECT;
+				const size = g.scale / SUB;
+				for (const delay of [0, 280]) {
+					const age = now - t0 - delay;
+					if (age < 0 || age > 850) continue;
+					const p = age / 850;
+					const r = 1 + 9 * (1 - (1 - p) ** 2); // horizontal radius, art pixels
+					if (p > 0.75 && Math.floor(age / 70) % 2) continue; // pixel flicker out
+					bctx.fillStyle = p < 0.45 ? colours[0] : colours[1];
+					const RX = Math.ceil((r + 1) * SUB);
+					const RY = Math.ceil((r * k + 1) * SUB);
+					for (let j = -RY; j <= RY; j++)
+						for (let i = -RX; i <= RX; i++) {
+							// sub-pixel centre, relative to the tap, in art pixels
+							const fx = (i + 0.5) / SUB;
+							const fy = (j + 0.5) / SUB;
+							const d = Math.hypot(fx, fy / k);
+							if (d === 0) continue;
+							// distance from this point to the ellipse, in art pixels
+							const grad = Math.hypot(fx / d, fy / (k * k * d));
+							if (Math.abs(d - r) / grad >= 0.5 / SUB) continue;
+							const ax = x + 0.5 + fx;
+							const ay = y + 0.5 + fy;
+							if (isAbove(Math.floor(ax), Math.floor(ay))) continue;
+							bctx.fillRect(g.dx + Math.floor(ax * SUB) * size, g.dy + Math.floor(ay * SUB) * size, size, size);
+						}
+				}
+			},
+		});
+
+		// Lily pad bob: lift the pad's pixels, nudge them, put them back
+		const BOB: [number, number][] = [[0, 1], [0, 0], [0, -1], [0, 0], [0, 1], [0, 0]];
+		const bobOffset = (t0: number, now: number) => BOB[Math.floor((now - t0) / 95)] ?? [0, 0];
+		const bobs = new Map<Pad, number>(); // pad -> start time
+		const padBob = (pad: Pad, t0: number): Entity => {
+			bobs.set(pad, t0);
+			return {
+				layer: 'back',
+				z: 0,
+				update(now) {
+					const alive = now - t0 < BOB.length * 95 && bobs.get(pad) === t0;
+					if (!alive && bobs.get(pad) === t0) bobs.delete(pad);
+					return alive;
+				},
+				draw(now, g) {
+					const [ox, oy] = bobOffset(t0, now);
+					if (!ox && !oy) return;
+					for (const p of pad.pixels) dot(g, p.x, p.y, pad.under);
+					for (const p of pad.pixels) dot(g, p.x + ox, p.y + oy, hex(p.c));
+				},
+			};
+		};
+		const padDy = (pad: Pad, now: number) => {
+			const t0 = bobs.get(pad);
+			return t0 === undefined ? 0 : bobOffset(t0, now)[1];
+		};
+
+		// Splash: a few droplets thrown up from the water, falling back in
+		const splash = (x: number, y: number, t0: number, colours: [string, string]): Entity => {
+			const drops = Array.from({ length: 6 }, (_, i) => ({
+				x: x + 0.5 + (i - 2.5) * 0.7,
+				y: y + 0.5,
+				vx: (i - 2.5) * (4 + Math.random() * 4),
+				vy: -(16 + Math.random() * 12),
+				c: i % 2 ? colours[0] : '#ecffec',
+			}));
+			let last = t0;
+			return {
+				layer: 'back',
+				z: 5,
+				update(now) {
+					const dt = Math.min(0.05, (now - last) / 1000);
+					last = now;
+					for (const d of drops) {
+						d.vy += 90 * dt;
+						d.x += d.vx * dt;
+						d.y += d.vy * dt;
+					}
+					// done once every drop is back down at the water
+					return now - t0 < 650 && drops.some((d) => d.y < y + 1.5);
+				},
+				draw(_now, g) {
+					for (const d of drops) if (d.y < y + 1.5) dot(g, Math.floor(d.x), Math.floor(d.y), d.c);
+				},
+			};
+		};
+
+		// Petal: drifts down, blinks out
+		const petal = (x: number, y: number, c: number, t0: number): Entity => {
+			let px = x + 0.5;
+			let py = y + 0.5;
+			let vy = 0;
+			const vx = (Math.random() - 0.5) * 5;
+			const life = 1500 + Math.random() * 1100;
+			const phase = Math.random() * 6;
+			return {
+				layer: 'back',
+				z: 3,
+				update(now, dt) {
+					if (now < t0) return true;
+					vy = Math.min(vy + 7 * dt, 7);
+					px += (vx + Math.sin(now * 0.004 + phase) * 3) * dt;
+					py += vy * dt;
+					return now - t0 < life;
+				},
+				draw(now, g) {
+					const age = now - t0;
+					if (age < 0 || (age > life - 320 && Math.floor(age / 80) % 2)) return;
+					dot(g, Math.floor(px), Math.floor(py), hex(c));
+				},
+			};
+		};
+
+		// Koi body plan, seen from above. u = distance back from the nose along
+		// the water, in art pixels; t = u / L; widths are half-widths on screen.
+		/** where the narrow tail stalk ends and the tail fin begins (t) */
+		const KOI_STALK_END = 0.84;
+		/** tip of the tail fin (t), a little past the body length */
+		const KOI_TAIL_END = 1.04;
+		/** how deep the koi's body is, for its width (a koi is a little deeper than wide) */
+		const KOI_DEPTH = 1.25;
+		/** how low on the body the side fins sit, for its depth (-1 = at the belly) */
+		const KOI_FIN_LOW = -0.5;
+		/** how long one unit straight up out of the water looks on screen, from the
+		 * pond's viewing angle (the surface is squashed to SURFACE_ASPECT) */
+		const UP_ON_SCREEN = Math.sqrt(1 - SURFACE_ASPECT ** 2);
+		/** half-width of the slim stalk just before the tail */
+		const KOI_STALK = 0.65;
+		/** the tip of the nose (u): a little ahead of the head's position */
+		const KOI_NOSE = -0.8;
+		/** a slim torpedo: a rounded head, the widest part just behind it, then a
+		 * long taper. `fore` is how long one unit along the body looks on screen
+		 * (1 across the screen, down to SURFACE_ASPECT up or down it). */
+		const koiHalfWidth = (u: number, L: number, fore: number) => {
+			const R = 1.6; // widest half-width
+			// the head's curve spans at least ~3 rows of pixels on screen, so the nose
+			// stays rounded even when the koi swims up or down the screen
+			const head = Math.max(2.1, 3.2 / fore);
+			const C = KOI_NOSE + head; // where the head's curve meets the widest part
+			// (at least one pixel at the very tip, so the nose never goes missing)
+			if (u < C) return Math.max(0.55, R * (1 - ((C - u) / head) ** 2));
+			const t = u / L;
+			if (t < 0.75) return KOI_STALK + (R - KOI_STALK) * (1 - (Math.max(0, u - C) / (0.75 * L - C)) ** 1.7);
+			if (t < KOI_STALK_END) return KOI_STALK;
+			return -1; // the tail fin is drawn by koiTail
+		};
+		const inTri = (px: number, py: number, ax: number, ay: number, bx: number, by: number, cx: number, cy: number) => {
+			const d1 = (px - bx) * (ay - by) - (ax - bx) * (py - by);
+			const d2 = (px - cx) * (by - cy) - (bx - cx) * (py - cy);
+			const d3 = (px - ax) * (cy - ay) - (cx - ax) * (py - ay);
+			return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0));
+		};
+		/** short pectoral fins just behind the head: a pixel or so either side */
+		const koiFin = (u: number, av: number, paddle: number) =>
+			inTri(u, av, 1.6, 0.9, 3.6, 0.9, 4.2 + paddle * 0.3, 2.6 + paddle * 0.5);
+		/** a small, closed tail fan: widens from the stalk, rounded off at the end */
+		const koiTail = (t: number, av: number) => {
+			const f = (t - KOI_STALK_END) / (KOI_TAIL_END - KOI_STALK_END);
+			if (f < 0 || f > 1) return false;
+			const w = KOI_STALK + 0.75 * Math.sin((Math.min(1, f * 1.25) * Math.PI) / 2);
+			return av <= (f > 0.8 ? w * (1 - (f - 0.8) * 1.5) : w);
+		};
+
+		// Koi: swims to a point, looks around and hovers there; the next tap sends it off
+		const koi = (tx: number, ty: number, t0: number, g0: Geom): Entity => {
+			const theme = THEMES[themeId()];
+			const look = theme.koi;
+			// The koi lives on the water's surface plane ("world" units: x as on
+			// screen, y stretched by 1 / SURFACE_ASPECT). It is squashed back
+			// onto the screen when drawn, so it lies flat in the pond.
+			const K = SURFACE_ASPECT;
+			const L = 12;
+			const sv = visible(g0);
+			const v0 = { x0: sv.x0, x1: sv.x1, y0: sv.y0 / K, y1: sv.y1 / K };
+			const Tx = tx + 0.5;
+			const Ty = (ty + 0.5) / K;
+			let a = Math.random() * Math.PI * 2;
+			let hx = Tx;
+			let hy = Ty;
+			let state: 'rise' | 'in' | 'look' | 'out' = 'in';
+			// rise from the depths: a nearby spot of open water, on screen
+			const RISE_MS = 1100;
+			if (look.riseFrom) {
+				const open = (x: number, y: number) =>
+					x > v0.x0 + 3 && x < v0.x1 - 3 && y > v0.y0 + 3 && y < v0.y1 - 3 && !isAbove(Math.floor(x), Math.floor(y * K));
+				for (let i = 0; i < 60; i++) {
+					const b = Math.random() * Math.PI * 2;
+					const dist = 12 + Math.random() * 7;
+					const x = Tx + Math.cos(b) * dist;
+					const y = Ty + Math.sin(b) * dist;
+					// the head and the tail both need open water
+					const back = Math.atan2(y - Ty, x - Tx);
+					if (open(x, y) && open(x + Math.cos(back) * L, y + Math.sin(back) * L)) {
+						hx = x;
+						hy = y;
+						a = back;
+						state = 'rise';
+						break;
+					}
+				}
+			}
+			// otherwise start off-screen, in a random direction from the target
+			if (state === 'in')
+				while (hx > v0.x0 - L - 2 && hx < v0.x1 + L + 2 && hy > v0.y0 - L - 2 && hy < v0.y1 + L + 2) {
+					hx += Math.cos(a) * 2;
+					hy += Math.sin(a) * 2;
+				}
+			let heading = a + Math.PI;
+			let speed = state === 'rise' ? 3 : 32;
+			let phase = 0;
+			/** 0 = still deep (water colour), 1 = at the surface */
+			let surfaced = state === 'rise' ? 0 : 1;
+			let since = t0;
+			let lookHeading = 0;
+			let outHeading = 0;
+			/** when the tail last kicked, and how long one kick (a full sweep) takes */
+			let kickAt = t0;
+			const KICK_MS = 280;
+			/** while hovering the body stays straight and still, drifting slowly a
+			 * little forward and back (like the big koi in the art); only the fins move */
+			const hover = (now: number) => {
+				const e = now - since;
+				const f = Math.sin(e / 1100) * 0.6 * Math.min(1, e / 1000);
+				return { x: Math.cos(lookHeading) * f, y: Math.sin(lookHeading) * f };
+			};
+			/** tightest turn, as a radius on the water: about a fifth of the body, so a
+			 * sharp turn bends the body into a C instead of spinning it on the spot */
+			const MIN_RADIUS = 2.5;
+			const turn = (to: number, max: number, dt: number) => {
+				let d = to - heading;
+				d = Math.atan2(Math.sin(d), Math.cos(d));
+				const most = Math.max(1.5, Math.min(max, speed / MIN_RADIUS)) * dt;
+				heading += Math.max(-most, Math.min(most, d));
+			};
+			// The spine follows the head: where the head has been, newest first.
+			// The body is laid along this path, so it curves through turns.
+			const BODY = L * KOI_TAIL_END + 0.5;
+			const STEP = 0.5;
+			const trail: { x: number; y: number }[] = [];
+			for (let s = STEP; s <= BODY + STEP; s += STEP) trail.push({ x: hx + Math.cos(a) * s, y: hy + Math.sin(a) * s });
+			const record = () => {
+				if (Math.hypot(hx - trail[0].x, hy - trail[0].y) < STEP) return;
+				trail.unshift({ x: hx, y: hy });
+				let len = 0;
+				for (let i = 1; i < trail.length; i++) {
+					len += Math.hypot(trail[i].x - trail[i - 1].x, trail[i].y - trail[i - 1].y);
+					if (len > BODY + 2) {
+						trail.length = i + 1;
+						break;
+					}
+				}
+			};
+			/** the spine, nose first: points every `ds` along the head's path */
+			const SEGS = 14;
+			const ds = BODY / SEGS;
+			const spine = () => {
+				const pts = [{ x: hx, y: hy }];
+				let ax = hx;
+				let ay = hy;
+				let need = ds;
+				for (const q of trail) {
+					let d = Math.hypot(q.x - ax, q.y - ay);
+					while (d >= need && pts.length <= SEGS) {
+						ax += ((q.x - ax) * need) / d;
+						ay += ((q.y - ay) * need) / d;
+						pts.push({ x: ax, y: ay });
+						d -= need;
+						need = ds;
+					}
+					need -= d;
+					ax = q.x;
+					ay = q.y;
+					if (pts.length > SEGS) break;
+				}
+				// a short trail (only just started): carry on straight
+				while (pts.length <= SEGS) {
+					const p = pts[pts.length - 1];
+					const o = pts[pts.length - 2] ?? { x: p.x - Math.cos(heading), y: p.y - Math.sin(heading) };
+					const l = Math.hypot(p.x - o.x, p.y - o.y) || 1;
+					pts.push({ x: p.x + ((p.x - o.x) * ds) / l, y: p.y + ((p.y - o.y) * ds) / l });
+				}
+				return pts;
+			};
+			return {
+				layer: 'back',
+				z: 1,
+				kind: 'koi',
+				update(now, dt, g) {
+					if (state === 'rise') {
+						// drift slowly while coming up into view
+						surfaced = Math.min(1, (now - t0) / RISE_MS);
+						if (surfaced >= 1) state = 'in';
+					} else if (state === 'in') {
+						const dx = Tx - hx;
+						const dy = Ty - hy;
+						const dist = Math.hypot(dx, dy);
+						turn(Math.atan2(dy, dx), 2.6, dt);
+						const want = dist > 14 ? 36 : Math.max(3, dist * 2.4);
+						speed += (want - speed) * Math.min(1, dt * 3);
+						// (or, if it keeps circling the spot, close enough)
+						if (dist < 1.2 || now - since > 8000) {
+							state = 'look';
+							since = now;
+							lookHeading = heading;
+						}
+					} else if (state === 'look') {
+						// inspect the spot, then hover there until the next tap
+						speed *= 0.85;
+						// the body eases out of whatever curve it arrived in, into a straight
+						// line behind the head (left bent, it looks like a hook or a seahorse)
+						const k = Math.min(1, dt * 2.5);
+						trail.forEach((p, i) => {
+							p.x += (hx - Math.cos(lookHeading) * (i + 1) * STEP - p.x) * k;
+							p.y += (hy - Math.sin(lookHeading) * (i + 1) * STEP - p.y) * k;
+						});
+					} else {
+						// a flick of the tail: it builds speed through the turn
+						turn(outHeading, 7, dt);
+						speed = Math.min(80, speed + 110 * dt);
+						const sv = visible(g);
+						const v = { x0: sv.x0, x1: sv.x1, y0: sv.y0 / K, y1: sv.y1 / K };
+						if (hx < v.x0 - L - 6 || hx > v.x1 + L + 6 || hy < v.y0 - L - 6 || hy > v.y1 + L + 6) return false;
+					}
+					// kick and glide: one sweep of the tail surges it forward, then it
+					// coasts with the tail still until the next kick
+					let surge = 1;
+					if (state === 'look') phase += dt * 2;
+					else {
+						if (now - kickAt > (state === 'out' ? 420 : state === 'rise' ? 1000 : 700)) kickAt = now;
+						const age = now - kickAt;
+						phase += age < KICK_MS ? (dt * 1000 * Math.PI * 2) / KICK_MS : dt;
+						surge = 0.55 + 0.9 * Math.exp(-age / 350);
+					}
+					hx += Math.cos(heading) * speed * surge * dt;
+					hy += Math.sin(heading) * speed * surge * dt;
+					record();
+					if (state === 'look') return true;
+					if (state === 'out') return now - since < 10000;
+					return now - t0 < 30000;
+				},
+				waiting: () => state === 'look',
+				dismiss(now) {
+					// keep where the hover had drifted to, then swim off in any
+					// direction (only sometimes straight back the way it came)
+					const d = hover(now);
+					hx += d.x;
+					hy += d.y;
+					for (const p of trail) {
+						p.x += d.x;
+						p.y += d.y;
+					}
+					state = 'out';
+					since = now;
+					kickAt = now;
+					heading = lookHeading;
+					outHeading = heading + (Math.random() * 2 - 1) * Math.PI;
+					speed = Math.max(speed, 10);
+				},
+				draw(now, g) {
+					const pts = spine();
+					const drift = state === 'look' ? hover(now) : { x: 0, y: 0 };
+					// each spine segment, nose to tail: start (on the water), unit
+					// direction (on the water) and forward direction as seen on screen
+					const segs = [];
+					let bx0 = Infinity;
+					let bx1 = -Infinity;
+					let by0 = Infinity;
+					let by1 = -Infinity;
+					for (let i = 0; i < SEGS; i++) {
+						const p = pts[i];
+						const q = pts[i + 1];
+						const l = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+						const dx = (q.x - p.x) / l;
+						const dy = (q.y - p.y) / l;
+						const sl = Math.hypot(dx, dy * K) || 1;
+						const x = p.x + drift.x;
+						const y = p.y + drift.y;
+						const fx = -dx / sl;
+						const fy = (-dy * K) / sl;
+						// Seen from the pond's viewing angle, measured across the body on
+						// screen (along p = (-fy, fx)): how long one unit sideways on the
+						// water looks (lat: 1 swimming up or down the screen, K swimming
+						// across it), and how long one unit straight up out of the water
+						// looks (up: 0 swimming up or down, about 0.87 swimming across)
+						const lat = Math.abs(-dy * -fy + dx * K * fx);
+						const up = -UP_ON_SCREEN * fx;
+						segs.push({ x, y, dx, dy, fx, fy, lat, up });
+						bx0 = Math.min(bx0, x, q.x + drift.x);
+						bx1 = Math.max(bx1, x, q.x + drift.x);
+						by0 = Math.min(by0, y * K, (q.y + drift.y) * K);
+						by1 = Math.max(by1, y * K, (q.y + drift.y) * K);
+					}
+					// the tail only sweeps much during a kick; gliding, it barely moves
+					const stroke = now - kickAt < KICK_MS ? Math.sin((Math.PI * (now - kickAt)) / KICK_MS) : 0;
+					const amp = state === 'look' ? 0 : 0.15 + 0.55 * stroke;
+					// hovering: only the tail fin undulates, slowly
+					const finWave = state === 'look' ? Math.sin(phase) * 0.4 : 0;
+					// how long the head looks on screen (it shortens swimming up or down)
+					const fore = Math.hypot(segs[0].dx, segs[0].dy * K);
+					// the side fins sit just behind the head, so they move back when it looks longer
+					const finBack = Math.max(0, 3.2 / fore - 2.1);
+					// pectoral fins paddle gently, a little more while hovering
+					const paddle = Math.sin(phase * 0.8) * (state === 'look' ? 0.5 : 0.25);
+					for (let y = Math.floor(by0 - 6); y <= Math.ceil(by1 + 6); y++)
+						for (let x = Math.floor(bx0 - 6); x <= Math.ceil(bx1 + 6); x++) {
+							// this screen pixel's centre, on screen and on the water's surface plane
+							const px = x + 0.5;
+							const py = y + 0.5;
+							const wy = py / K;
+							// the nearest part of the spine. Length is measured on the water
+							// (so it shortens when swimming up or down the screen); width is
+							// measured on screen, because from above at an angle we also see
+							// the body's depth
+							let u = 0;
+							let v = 0;
+							let lat = 1;
+							let up = 0;
+							let best = Infinity;
+							for (let i = 0; i < SEGS; i++) {
+								const s = segs[i];
+								let along = (px - s.x) * s.dx + (wy - s.y) * s.dy;
+								if (i > 0) along = Math.max(0, along);
+								if (i < SEGS - 1) along = Math.min(ds, along);
+								const ox = px - (s.x + s.dx * along);
+								const oy = py - (s.y + s.dy * along) * K;
+								const d = ox * ox + oy * oy;
+								if (d < best) {
+									best = d;
+									u = i * ds + along;
+									v = -ox * s.fy + oy * s.fx;
+									lat = s.lat;
+									up = s.up;
+								}
+							}
+							if (u < KOI_NOSE || u > L * KOI_TAIL_END) continue;
+							const t = Math.max(0, u / L);
+							// the tail swings sideways on the water, so it looks smaller
+							// swimming across the screen
+							v -= lat * amp * Math.sin(phase - t * 3.2) * t ** 1.5;
+							if (t > KOI_STALK_END) v -= lat * finWave * ((t - KOI_STALK_END) / (KOI_TAIL_END - KOI_STALK_END));
+							const av = Math.abs(v);
+							const hw = koiHalfWidth(u, L, fore);
+							// The body is an oval in cross-section (KOI_DEPTH deep for its width):
+							// from the side we see its depth, from above its width: hw * reach
+							const reach = Math.hypot(lat, KOI_DEPTH * up);
+							let finPx = false;
+							if (av > hw * reach) {
+								// fins lie flat, near the water's surface: sideways on the water,
+								// so they are squashed swimming across the screen. The side fins
+								// sit low on the body: the near one shows below it, the far one
+								// is hidden behind it
+								if (t >= KOI_STALK_END) finPx = koiTail(t, av / lat);
+								else {
+									const low = KOI_FIN_LOW * KOI_DEPTH * up;
+									finPx = koiFin(u - finBack, (v - low) / lat, paddle) || koiFin(u - finBack, -(v - low) / lat, paddle);
+								}
+								if (!finPx) continue;
+							}
+							if (isAbove(x, y)) continue;
+							// Which part of the round body this pixel shows: the angle a round
+							// its cross-section, 90 degrees = along the top of its back. Of the
+							// two points that line up on screen, we see the upper one.
+							const a0 = Math.atan2(KOI_DEPTH * up, lat);
+							const c = Math.acos(Math.max(-1, Math.min(1, v / (hw * reach))));
+							const a = Math.sin(a0 + c) >= Math.sin(a0 - c) ? a0 + c : a0 - c;
+							// across the back, as seen from straight above (-hw..hw), and how
+							// much this pixel faces up (1 on top of the back, 0 on the flank)
+							const side = Math.cos(a) * hw;
+							const top = Math.sin(a);
+							const aside = Math.abs(side);
+							let colour = look.base;
+							if (finPx) colour = look.fin;
+							else if (look.eye && u > 0.2 && u < 1.3 && aside > hw - 0.75) colour = look.eye;
+							else if (t > 0.3 && t < 0.62 && aside < 0.45) colour = mix(look.base, look.fin, 0.6); // dorsal fin
+							else if (look.pattern === 'kohaku' && (t < 0.08 || Math.sin(u * 1.2 + 0.4) + Math.cos(side * 1.8) > 0.8))
+								colour = look.spot;
+							else if (look.pattern === 'gold' && aside < 0.55 && t > 0.1) colour = look.spot;
+							// the flank turning away from the light is a little darker
+							if (!finPx && top < 0.3) colour = mix(colour, '#000000', 0.16);
+							// rising: start as a dark shape in the deep water, brighten in steps
+							if (surfaced < 1 && look.riseFrom) colour = mix(look.riseFrom, colour, Math.floor(surfaced * 5) / 5);
+							dot(g, x, y, colour);
+						}
+				},
+			};
+		};
+
+		// Big shadow: now and then, after the koi has shown itself once, something
+		// much larger comes instead. Only a dark, shapeless mass deep under the
+		// water, its edge always slowly shifting, so you can never quite make out
+		// what it is. It rises from the depths under the spot (growing and
+		// darkening), lingers there spread wide, then sinks away again as it
+		// drifts off, drawing out long as it starts to move.
+		const SHADOW_CHANCE = 0.12;
+		const bigShadow = (tx: number, ty: number, t0: number, g0: Geom): Entity => {
+			const K = SURFACE_ASPECT;
+			/** half-length on the water while moving */
+			const LEN = 26;
+			const Tx = tx + 0.5;
+			const Ty = (ty + 0.5) / K;
+			const RISE_MS = 3000;
+			const LINGER_MS = 3200;
+			const SINK_MS = 3200;
+			// it comes up a little short of the spot, drifting slowly onto it
+			let heading = Math.random() * Math.PI * 2;
+			let x = Tx - Math.cos(heading) * 4;
+			let y = Ty - Math.sin(heading) * 4;
+			let speed = 4 / (RISE_MS / 1000);
+			let state: 'up' | 'look' | 'down' = 'up';
+			let since = t0;
+			let outHeading = 0;
+			/** 0 = drawn out (moving), 1 = spread wide (lingering) */
+			let spread = 1;
+			/** 0 = deep down (unseen), 1 = as near the surface as it comes */
+			let rise = 0;
+			/** drives the slowly shifting edge: faster while it moves */
+			let churn = Math.random() * 100;
+			const seed = Math.random() * Math.PI * 2;
+			const turn = (to: number, rate: number, dt: number) => {
+				let d = to - heading;
+				d = Math.atan2(Math.sin(d), Math.cos(d));
+				heading += Math.max(-rate * dt, Math.min(rate * dt, d));
+			};
+			/** how far the edge reaches in direction th (1 = the plain oval) */
+			const edge = (th: number, c: number) =>
+				1 +
+				0.13 * Math.sin(2 * th + c * 0.5 + seed) +
+				0.1 * Math.sin(3 * th - c * 0.8 + seed * 2) +
+				0.07 * Math.sin(5 * th + c * 1.3) +
+				0.04 * Math.sin(8 * th - c * 1.9 + seed);
+			return {
+				layer: 'back',
+				z: 0,
+				kind: 'shadow',
+				update(now, dt, g) {
+					const e = now - since;
+					if (state === 'up') {
+						// ease up out of the dark
+						const f = Math.min(1, e / RISE_MS);
+						rise = 1 - (1 - f) ** 2;
+						if (f >= 1) {
+							state = 'look';
+							since = now;
+						}
+					} else if (state === 'look') {
+						speed *= 1 - Math.min(1, dt * 1.5);
+						if (e > LINGER_MS) {
+							state = 'down';
+							since = now;
+							// far too big to turn sharply: off to one side or straight on
+							outHeading = heading + (Math.random() * 2 - 1) * (Math.PI / 2);
+						}
+					} else {
+						// sink back into the deep while starting to move off
+						turn(outHeading, 0.6, dt);
+						speed = Math.min(14, speed + 6 * dt);
+						const f = Math.min(1, e / SINK_MS);
+						rise = 1 - f * f;
+						if (f >= 1) return false;
+					}
+					spread += ((state === 'down' ? 0.3 : 1) - spread) * Math.min(1, dt * 1.2);
+					x += Math.cos(heading) * speed * dt;
+					y += Math.sin(heading) * speed * dt;
+					churn += dt * (0.8 + speed * 0.06);
+					return true;
+				},
+				draw(_now, g) {
+					const cx = Math.cos(heading);
+					const cy = Math.sin(heading);
+					// the direction of travel as seen on screen
+					const sl = Math.hypot(cx, cy * K);
+					const sx = cx / sl;
+					const sy = (cy * K) / sl;
+					// deeper down it looks smaller, and fainter (in steps, like the art's shading)
+					const near = 0.6 + 0.4 * rise;
+					const fade = Math.ceil(rise * 5) / 5;
+					if (fade <= 0) return;
+					const len = LEN * (1 - 0.25 * spread) * near;
+					// half-width on screen: drawn out while moving, wide while lingering
+					const wid = (6 + 7 * spread) * near;
+					const r = Math.ceil(Math.max(len, wid) * 1.35 + 2);
+					const x0 = Math.floor(x);
+					const y0 = Math.floor(y * K);
+					for (let py = y0 - r; py <= y0 + r; py++)
+						for (let px = x0 - r; px <= x0 + r; px++) {
+							const rx = px + 0.5 - x;
+							const ry = (py + 0.5) / K - y;
+							const a = (rx * cx + ry * cy) / len; // along the way it moves
+							const b = (-rx * sy + (py + 0.5 - y * K) * sx) / wid; // across
+							const rho = Math.hypot(a, b);
+							if (rho > 1.35) continue;
+							const th = Math.atan2(b, a);
+							const d = rho / edge(th, churn);
+							if (d > 1) continue;
+							// darkest in a core that drifts about on its own, fading outwards
+							const core = Math.hypot(a - 0.15 * Math.sin(churn * 0.7), b - 0.2 * Math.cos(churn * 0.5 + seed));
+							const depth = core < 0.45 ? 0.55 : d < 0.75 ? 0.42 : 0.28;
+							// a dithered rim so the edge reads soft
+							if (d > 0.88 && (px + py) % 2) continue;
+							if (isAbove(px, py)) continue;
+							// darken the water that is there, so it shows on light and dark ponds alike
+							const under = colourAt(px, py);
+							if (under < 0) continue;
+							// only the water: the painted koi swim above it, so they stay as they are
+							if ((under & 255) < (under >> 16) + 12) continue;
+							dot(g, px, py, mix(hex(under), '#000000', depth * fade));
+						}
+				},
+			};
+		};
+
+		// Frog: hops across lily pads to the tapped pad (or surfaces from the
+		// water beside it), turns to face you and puffs its throat; when tapped
+		// it turns around and hops away (or dives back in). Drawn as seen from
+		// above at the water's angle. 7 x 6 each, small enough to sit on a pad.
+		type Facing = 'front' | 'right' | 'back' | 'left';
+		const FROG_SPRITES: Record<Facing, string[]> = {
+			// head and eyes towards you, back and folded legs behind
+			front: ['..oGo..', '.GGDGG.', 'GGDGDGG', 'oGGGGGo', 'keGGGek', 'G.yyy.G'],
+			// head to the right: eye on top, throat under the chin
+			right: ['....ek.', '.oGGGGo', 'GGDGDGG', 'GGGGGyy', 'oGGGGGo', 'GG..GG.'],
+			// facing away: the tops of the eyes, the rump and hind feet towards you
+			back: ['..eGe..', '.oGGGo.', 'GGDGDGG', 'GGGDGGG', 'oGGGGGo', 'GG...GG'],
+			left: [],
+		};
+		FROG_SPRITES.left = FROG_SPRITES.right.map((r) => [...r].reverse().join(''));
+		const FROG_COLOURS = { o: '#0f2a17', G: '#4f8a2b', D: '#3a6b20', y: '#c8d68a', e: '#cba432', k: '#0f2a17' };
+		const HOP = 330;
+		const TURN_STEP = 110;
+		/** longest hop, art pixels on screen */
+		const MAX_HOP = 16;
+		/** chance of the water route on the bottom-middle and edge pads */
+		const WATER_CHANCE = 0.5;
+		type Pt = { x: number; y: number };
+
+		// turning goes round through the side views, the short way
+		const AROUND: Facing[] = ['front', 'right', 'back', 'left'];
+		const facingFor = (a: Pt, b: Pt): Facing => {
+			const dx = b.x - a.x;
+			const dy = (b.y - a.y) / SURFACE_ASPECT; // on the water's surface
+			if (Math.abs(dy) > Math.abs(dx)) return dy < 0 ? 'back' : 'front';
+			return dx > 0 ? 'right' : 'left';
+		};
+		const turnSteps = (from: Facing, to: Facing): Facing[] => {
+			let i = AROUND.indexOf(from);
+			const j = AROUND.indexOf(to);
+			const d = (j - i + 4) % 4;
+			const dir = d === 3 || (d === 2 && Math.random() < 0.5) ? -1 : 1;
+			const steps: Facing[] = [];
+			while (i !== j) {
+				i = (i + dir + 4) % 4;
+				steps.push(AROUND[i]);
+			}
+			return steps;
+		};
+
+		/** a way from `from` to off-screen, landing only on lily pads (null if there is none) */
+		const padRoute = (from: Pt, v: ReturnType<typeof visible>): Pt[] | null => {
+			const spots = padSpots().filter((p) => p.x > v.x0 + 1 && p.x < v.x1 - 1 && p.y > v.y0 + 1 && p.y < v.y1 - 1);
+			const nodes: Pt[] = [from, ...spots];
+			const exit = (n: Pt): Pt | null => {
+				const reach = MAX_HOP - 6;
+				if (n.x - v.x0 <= reach) return { x: v.x0 - 6, y: n.y };
+				if (v.x1 - n.x <= reach) return { x: v.x1 + 6, y: n.y };
+				if (n.y - v.y0 <= reach) return { x: n.x, y: v.y0 - 6 };
+				return null;
+			};
+			// breadth-first: fewest hops, random among equals
+			const prev = new Int32Array(nodes.length).fill(-2);
+			prev[0] = -1;
+			const queue = [0];
+			while (queue.length) {
+				const i = queue.shift()!;
+				const out = exit(nodes[i]);
+				if (out) {
+					const path: Pt[] = [out];
+					for (let k = i; k >= 0; k = prev[k]) path.unshift(nodes[k]);
+					return path;
+				}
+				const next: number[] = [];
+				for (let j = 1; j < nodes.length; j++) {
+					if (prev[j] !== -2) continue;
+					const d = Math.hypot(nodes[j].x - nodes[i].x, nodes[j].y - nodes[i].y);
+					if (d >= 4 && d <= MAX_HOP) next.push(j);
+				}
+				next.sort(() => Math.random() - 0.5);
+				for (const j of next) {
+					prev[j] = i;
+					queue.push(j);
+				}
+			}
+			return null;
+		};
+
+		/** open water just beside a pad, on screen */
+		const waterBeside = (pad: Pad, v: ReturnType<typeof visible>): Pt => {
+			const xs = pad.pixels.map((p) => p.x);
+			const options = [
+				{ x: Math.min(...xs) - 4, y: pad.cy },
+				{ x: Math.max(...xs) + 5, y: pad.cy },
+				{ x: pad.cx, y: Math.max(...pad.pixels.map((p) => p.y)) + 4 },
+			]
+				.filter((p) => p.x > v.x0 + 3 && p.x < v.x1 - 3 && p.y > v.y0 + 3 && p.y < v.y1 - 1)
+				.filter((p) => !isAbove(Math.floor(p.x), Math.floor(p.y)))
+				.sort(() => Math.random() - 0.5);
+			return options[0] ?? { x: pad.cx, y: pad.cy + 5 };
+		};
+
+		type FrogStep =
+			| { kind: 'surface' | 'dive'; at: Pt; dur: number }
+			| { kind: 'hop'; from: Pt; to: Pt; dur: number; land: boolean }
+			| { kind: 'turn'; facing: Facing; dur: number }
+			| { kind: 'sit'; dur: number };
+
+		const frog = (pad: Pad, t0: number, g0: Geom, ripples: [string, string]): Entity => {
+			const home = { x: pad.cx, y: pad.cy };
+			const special = specialPad(pad, g0);
+			let facing: Facing = 'front';
+			let steps: FrogStep[] = [];
+			let stepT0 = t0;
+			let leaving = false;
+
+			/** hops along points, turning to face each hop first */
+			const hopsAlong = (points: Pt[], from: Facing, lastLands: boolean) => {
+				const out: FrogStep[] = [];
+				let f = from;
+				for (let i = 0; i < points.length - 1; i++) {
+					const want = facingFor(points[i], points[i + 1]);
+					for (const t of turnSteps(f, want)) out.push({ kind: 'turn', facing: t, dur: i ? 70 : TURN_STEP });
+					f = want;
+					const last = i === points.length - 2;
+					out.push({ kind: 'hop', from: points[i], to: points[i + 1], dur: HOP, land: !last || lastLands });
+				}
+				return { steps: out, facing: f };
+			};
+
+			// arriving: across the pads, or up out of the water beside the pad
+			{
+				const v = visible(g0);
+				const route = padRoute(home, v);
+				let plan: ReturnType<typeof hopsAlong>;
+				if (route && !(special && Math.random() < WATER_CHANCE)) {
+					const points = route.reverse();
+					facing = facingFor(points[0], points[1]);
+					plan = hopsAlong(points, facing, true);
+				} else {
+					const w = waterBeside(pad, v);
+					facing = facingFor(w, home);
+					plan = hopsAlong([w, home], facing, true);
+					plan.steps.unshift({ kind: 'surface', at: w, dur: 650 });
+				}
+				steps = plan.steps;
+				// settle facing you
+				for (const t of turnSteps(plan.facing, 'front')) steps.push({ kind: 'turn', facing: t, dur: TURN_STEP });
+				steps.push({ kind: 'sit', dur: Infinity });
+			}
+
+			let pos: Pt = { ...home };
+			let lift = 0;
+			/** 1 = out of the water, 0 = under it */
+			let shown = 1;
+			let sitT0 = 0;
+			let rippled: FrogStep | null = null;
+
+			const landOn = (p: Pt, now: number) => {
+				// the pad dips a little under the frog
+				const local = padAt(Math.floor(p.x), Math.floor(p.y));
+				if (local) entities.push(padBob(local, now));
+			};
+
+			return {
+				layer: 'back',
+				z: 4,
+				kind: 'frog',
+				waiting: () => !leaving && steps[0]?.kind === 'sit',
+				dismiss(now) {
+					leaving = true;
+					const v = visible(g0);
+					const route = padRoute(home, v);
+					entities.push(padBob(pad, now));
+					if (route && !(special && Math.random() < WATER_CHANCE)) {
+						steps = hopsAlong(route, facing, false).steps;
+					} else {
+						const w = waterBeside(pad, v);
+						steps = [...hopsAlong([home, w], facing, false).steps, { kind: 'dive', at: w, dur: 500 }];
+					}
+					stepT0 = now;
+				},
+				update(now) {
+					// move through the steps that are finished
+					while (steps.length && now - stepT0 >= steps[0].dur) {
+						const done = steps.shift()!;
+						stepT0 += done.dur;
+						if (done.kind === 'turn') facing = done.facing;
+						if (done.kind === 'hop' && done.land) {
+							if (done.to === home) entities.push(padBob(pad, stepT0));
+							else landOn(done.to, stepT0);
+						}
+						if (steps[0]?.kind === 'sit') sitT0 = stepT0;
+					}
+					const step = steps[0];
+					if (!step) return false;
+					const t = Math.min(1, (now - stepT0) / step.dur);
+					lift = 0;
+					shown = 1;
+					const atHome = Math.abs(pos.x - home.x) < 1 && Math.abs(pos.y - home.y) < 2;
+					if (step.kind === 'sit') pos = { x: home.x, y: home.y + padDy(pad, now) };
+					else if (step.kind === 'turn') {
+						facing = step.facing;
+						if (atHome) pos = { x: home.x, y: home.y + padDy(pad, now) }; // rides the pad's bob
+					}
+					else if (step.kind === 'hop') {
+						const { from: a, to: b } = step;
+						facing = facingFor(a, b);
+						pos = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+						lift = Math.sin(Math.PI * t) * Math.min(6, 2 + Math.hypot(b.x - a.x, b.y - a.y) / 4);
+					} else {
+						// surfacing / diving: a ripple, and the frog rises from (or sinks into) the water
+						pos = step.at;
+						shown = step.kind === 'surface' ? t : 1 - t;
+						if (rippled !== step) {
+							rippled = step;
+							entities.push(ripple(Math.floor(step.at.x), Math.floor(step.at.y), now, ripples));
+							if (step.kind === 'dive') entities.push(splash(Math.floor(step.at.x), Math.floor(step.at.y), now, ripples));
+						}
+						lift = -Math.round((1 - shown) * 2); // under the surface: a little lower
+					}
+					return true;
+				},
+				draw(now, g) {
+					if (shown <= 0.05) return;
+					const x = Math.round(pos.x) - 3;
+					const y = Math.round(pos.y) - 3;
+					if (lift > 0.5) {
+						// shadow on the water
+						for (let i = -2; i <= 2; i++) dot(g, Math.round(pos.x) + i, Math.round(pos.y) + 3, '#020d17');
+					}
+					const water = shown < 1 ? hex(Math.max(0, colourAt(Math.floor(pos.x), Math.floor(pos.y)))) : '';
+					const level = Math.floor(shown * 4) / 4; // fade in steps, pixel-art style
+					const put = (px: number, py: number, c: string) => dot(g, px, py, shown < 1 ? mix(water, c, level) : c);
+					sprite(put, FROG_SPRITES[facing], FROG_COLOURS, x, y - Math.round(lift));
+					if (steps[0]?.kind !== 'sit' || leaving) return;
+					// throat (under the chin, towards us): puff up, hold, shrink, rest
+					const c = (now - sitT0) % 2600;
+					const k = c < 450 ? (c / 450) * 2 : c < 750 ? 2 : c < 1150 ? 2 - ((c - 750) / 400) * 2 : 0;
+					const s = Math.round(k);
+					if (!s) return;
+					const rx = 0.6 + s * 0.6;
+					const ry = 0.4 + s * 0.45;
+					for (let j = -3; j <= 3; j++)
+						for (let i = -4; i <= 4; i++) {
+							const d = (i / rx) ** 2 + (j / ry) ** 2;
+							if (d > 1) continue;
+							put(x + 3 + i, y + 5 + j, d > 0.6 ? '#8fa257' : '#eef3b8');
+						}
+				},
+			};
+		};
+
+		// Dragonfly (front layer, CSS pixels on a 2px grid)
+		const DF_BODY = [
+			'................',
+			'................',
+			'................',
+			'...........TTT..',
+			'aAaAaAaAaAATTTT.',
+			'...........l.l..',
+			'..........l.l.l.',
+		];
+		const DF_WINGS_UP = ['....WWWWWW......', '...wwwwwwwwW....', '.....wwwwwwwW...'];
+		const DF_WINGS_BLUR = ['................', '................', '..bbbbbbbbbbb...', '..bbbbbbbbb.....'];
+		const DF_COLOURS: Record<string, string> = {
+			T: '#1f4f8a',
+			A: '#3b9be0',
+			a: '#173a66',
+			l: '#0f2238',
+			E: '#2a7fd4',
+			h: '#d8f3ff',
+			W: 'rgba(255,255,255,0.9)',
+			w: 'rgba(200,240,255,0.6)',
+			b: 'rgba(225,248,255,0.3)',
+		};
+		const DF_W = 16;
+		const DF_H = 7;
+		const ease = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
+		const dragonfly = (t0: number): Entity => {
+			const header = document.querySelector<HTMLElement>('.home-header');
+			const perch = () => {
+				const r = header?.getBoundingClientRect();
+				if (!r) return { x: innerWidth * 0.7, y: innerHeight * 0.3 };
+				const u = unit();
+				// sprite's bottom-left corner: feet on the top edge (outside the drawn border), head near the right corner
+				return { x: r.right - 3 - DF_W * u, y: r.top - 4 };
+			};
+			const unit = () => 2;
+			type Leg = { from: () => { x: number; y: number }; to: () => { x: number; y: number }; dur: number; hover?: boolean };
+			let legs: Leg[] = [];
+			let legIdx = 0;
+			let legT0 = t0;
+			let state: 'in' | 'perch' | 'out' = 'in';
+			let pos = { x: -60, y: 0 };
+			let facing = 1;
+			let buzzUntil = 0;
+			let nextBuzz = 0;
+			let head: 'f' | 'up' | 'back' | 'down' = 'f';
+			let nextLook = 0;
+			{
+				const p0 = perch();
+				const start = { x: -60, y: Math.max(20, p0.y - 140) };
+				const hoverAt = { x: Math.max(30, p0.x - 80), y: p0.y - 60 };
+				legs = [
+					{ from: () => start, to: () => hoverAt, dur: 900 },
+					{ from: () => hoverAt, to: () => hoverAt, dur: 380, hover: true },
+					{ from: () => hoverAt, to: perch, dur: 520 },
+				];
+				pos = start;
+			}
+			return {
+				layer: 'front',
+				z: 0,
+				kind: 'dragonfly',
+				waiting: () => state === 'perch',
+				dismiss(now) {
+					const p = { ...pos };
+					const away = { x: innerWidth + 60, y: Math.max(-60, p.y - 200) };
+					legs = [{ from: () => p, to: () => away, dur: 800 }];
+					legIdx = 0;
+					legT0 = now;
+					state = 'out';
+					facing = 1;
+				},
+				update(now) {
+					if (state === 'perch') {
+						pos = perch();
+						if (now > nextBuzz) {
+							buzzUntil = now + 320 + Math.random() * 200;
+							nextBuzz = now + 1800 + Math.random() * 2600;
+						}
+						if (now > nextLook) {
+							const looks = ['f', 'up', 'back', 'down', 'f'] as const;
+							head = looks[Math.floor(Math.random() * looks.length)];
+							nextLook = now + 600 + Math.random() * 1400;
+						}
+						return true;
+					}
+					let leg = legs[legIdx];
+					let t = (now - legT0) / leg.dur;
+					while (t >= 1) {
+						if (legIdx === legs.length - 1) {
+							if (state === 'out') return false;
+							state = 'perch';
+							head = 'f';
+							nextBuzz = now + 900;
+							nextLook = now + 700;
+							pos = perch();
+							return true;
+						}
+						legT0 += leg.dur;
+						legIdx++;
+						leg = legs[legIdx];
+						t = (now - legT0) / leg.dur;
+					}
+					const a = leg.from();
+					const b = leg.to();
+					const e = state === 'out' ? t * t : ease(t);
+					if (Math.abs(b.x - a.x) > 1) facing = b.x > a.x ? 1 : -1;
+					const bob = leg.hover ? Math.sin((now - legT0) / 60) * 3 : Math.sin(t * Math.PI * 3) * 6 * (1 - t);
+					pos = { x: a.x + (b.x - a.x) * e, y: a.y + (b.y - a.y) * e + bob };
+					buzzUntil = now + 50;
+					return true;
+				},
+				draw(now) {
+					const ratio = front.width / (front.getBoundingClientRect().width || 1);
+					const U = Math.max(1, Math.round(unit() * ratio));
+					const ox = Math.round((pos.x * ratio) / U);
+					const oy = Math.round((pos.y * ratio) / U) - DF_H;
+					const put = (x: number, y: number, c: string) => {
+						fctx.fillStyle = c;
+						fctx.fillRect(x * U, y * U, U, U);
+					};
+					const flip = facing < 0;
+					const buzzing = now < buzzUntil;
+					const wings = buzzing && Math.floor(now / 35) % 2 ? DF_WINGS_BLUR : DF_WINGS_UP;
+					sprite(put, wings, DF_COLOURS, ox, oy, flip, DF_W);
+					sprite(put, DF_BODY, DF_COLOURS, ox, oy, flip, DF_W);
+					// head: big eye, with a highlight that shows where it is looking
+					const hy = head === 'up' ? 1 : 2;
+					const hl = head === 'back' ? [14, hy] : head === 'down' ? [15, hy + 1] : [15, hy];
+					const headRows = [0, 1].map((j) => [14, 15].map((i) => (i === hl[0] && hy + j === hl[1] ? 'h' : 'E')).join(''));
+					sprite(put, headRows, DF_COLOURS, ox + (flip ? 0 : 14), oy + hy, flip, 2);
+				},
+			};
+		};
+
+		// ---- finding what was tapped ----
+		/** all the pixels of the lily pad (or touching pads) containing a pixel */
+		const padPixels = (sx: number, sy: number, max = 700): Px[] => {
+			const t = THEMES[themeId()];
+			const a = artPixels();
+			if (!t?.pads || !a) return [];
+			const inPad = (c: number) => t.pads!.has(c) || !!t.padExtras?.has(c);
+			const seen = new Uint8Array(a.w * a.h);
+			const stack: [number, number][] = [[sx, sy]];
+			const pixels: Px[] = [];
+			while (stack.length && pixels.length < max) {
+				const [x, y] = stack.pop()!;
+				if (x < 0 || y < 0 || x >= a.w || y >= a.h || seen[y * a.w + x]) continue;
+				seen[y * a.w + x] = 1;
+				const c = a.px[y * a.w + x];
+				if (!inPad(c)) continue;
+				pixels.push({ x, y, c });
+				stack.push([x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]);
+			}
+			return pixels;
+		};
+
+		/** the pad around a pixel, or null if it isn't one (grass is green too, but thin) */
+		const makePad = (pixels: Px[], sx: number, sy: number): Pad | null => {
+			const t = THEMES[themeId()];
+			const a = artPixels();
+			if (!t?.pads || !a || !pixels.length) return null;
+			const inPad = (c: number) => t.pads!.has(c) || !!t.padExtras?.has(c);
+			let region = pixels;
+			// pads that touch: keep the part around the point
+			if (pixels.length >= 180) region = pixels.filter((p) => Math.hypot(p.x - sx, p.y - sy) <= 7);
+			const xs = region.map((p) => p.x);
+			const ys = region.map((p) => p.y);
+			const w = Math.max(...xs) - Math.min(...xs) + 1;
+			const h = Math.max(...ys) - Math.min(...ys) + 1;
+			// a pad fills most of its box
+			if (region.length < 10 || w < 4 || h < 3 || region.length / (w * h) < 0.45) return null;
+			// colour of the water around the pad, to fill the gap while it moves
+			const inRegion = new Set(region.map((p) => p.y * a.w + p.x));
+			const counts = new Map<number, number>();
+			for (const p of region)
+				for (const [i, j] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+					const k = (p.y + j) * a.w + p.x + i;
+					const c = colourAt(p.x + i, p.y + j);
+					if (c >= 0 && !inRegion.has(k) && !inPad(c)) counts.set(c, (counts.get(c) ?? 0) + 1);
+				}
+			const under = [...counts].sort((m, n) => n[1] - m[1])[0]?.[0] ?? 0x031728;
+			return {
+				pixels: region,
+				cx: xs.reduce((s, x) => s + x, 0) / region.length + 0.5,
+				cy: ys.reduce((s, y) => s + y, 0) / region.length + 0.5,
+				under: hex(under),
+			};
+		};
+
+		const padAt = (x: number, y: number) => makePad(padPixels(x, y), x, y);
+
+		const findPad = (ax: number, ay: number): Pad | null => {
+			const t = THEMES[themeId()];
+			if (!t?.pads) return null;
+			// nearest pad-green pixel within 2 art pixels of the finger
+			let seed: [number, number] | null = null;
+			let best = Infinity;
+			for (let j = -2; j <= 2; j++)
+				for (let i = -2; i <= 2; i++) {
+					if (t.pads.has(colourAt(ax + i, ay + j)) && i * i + j * j < best) {
+						best = i * i + j * j;
+						seed = [ax + i, ay + j];
+					}
+				}
+			return seed ? padAt(seed[0], seed[1]) : null;
+		};
+
+		/** places a frog can land: points with lily pad under its whole 5 x 3 footprint */
+		let spotCache: { theme: string; spots: Pt[] } | null = null;
+		const padSpots = (): Pt[] => {
+			const id = themeId();
+			if (spotCache?.theme === id) return spotCache.spots;
+			const t = THEMES[id];
+			const a = artPixels();
+			if (!t?.pads || !a) return [];
+			const inPad = (c: number) => t.pads!.has(c) || !!t.padExtras?.has(c);
+			const isPad = (x: number, y: number) => x >= 0 && y >= 0 && x < a.w && y < a.h && inPad(a.px[y * a.w + x]);
+			const spots: Pt[] = [];
+			for (let y = 1; y < a.h - 1; y += 2)
+				for (let x = 2; x < a.w - 2; x += 3) {
+					let n = 0;
+					for (let j = -1; j <= 1; j++) for (let i = -2; i <= 2; i++) if (isPad(x + i, y + j)) n++;
+					// ...and it really is a pad, not a clump of grass
+					if (n >= 14 && padAt(x, y)) spots.push({ x: x + 0.5, y: y + 0.5 });
+				}
+			spotCache = { theme: id, spots };
+			return spots;
+		};
+
+		/** every lily pad (touching pads count as one), and which one each pixel belongs to */
+		type PadGroup = { n: number; x0: number; x1: number; y0: number; y1: number; cx: number };
+		let groupCache: { theme: string; ids: Int32Array; groups: PadGroup[] } | null = null;
+		const padGroups = () => {
+			const id = themeId();
+			if (groupCache?.theme === id) return groupCache;
+			const t = THEMES[id];
+			const a = artPixels();
+			if (!t?.pads || !a) return null;
+			const ids = new Int32Array(a.w * a.h).fill(-1);
+			const groups: PadGroup[] = [];
+			for (let i = 0; i < ids.length; i++) {
+				if (ids[i] >= 0 || !t.pads.has(a.px[i])) continue;
+				const pixels = padPixels(i % a.w, Math.floor(i / a.w), 100000);
+				const g: PadGroup = { n: pixels.length, x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity, cx: 0 };
+				for (const p of pixels) {
+					ids[p.y * a.w + p.x] = groups.length;
+					g.x0 = Math.min(g.x0, p.x);
+					g.x1 = Math.max(g.x1, p.x);
+					g.y0 = Math.min(g.y0, p.y);
+					g.y1 = Math.max(g.y1, p.y);
+					g.cx += p.x / pixels.length;
+				}
+				groups.push(g);
+			}
+			groupCache = { theme: id, ids, groups };
+			return groupCache;
+		};
+
+		/**
+		 * The pads where the frog sometimes comes and goes through the water:
+		 * the two lowest pads near the middle of the screen (above the title
+		 * card), and pads cut off by the edge of the screen.
+		 */
+		const specialPad = (pad: Pad, g: Geom) => {
+			const pg = padGroups();
+			const a = artPixels();
+			if (!pg || !a) return false;
+			const group = pg.groups[pg.ids[pad.pixels[0].y * a.w + pad.pixels[0].x]];
+			if (!group) return false;
+			const v = visible(g);
+			if (group.x0 <= v.x0 + 1 || group.x1 >= v.x1 - 2 || group.y0 <= v.y0 + 1) return true;
+			const header = document.querySelector('.home-header')?.getBoundingClientRect();
+			const cardTop = header ? (header.top * g.ratio - g.dy) / g.scale : v.y1;
+			const w = v.x1 - v.x0;
+			const middle = pg.groups
+				.filter((p) => p.n >= 10 && p.cx > v.x0 + w * 0.3 && p.cx < v.x0 + w * 0.7 && p.y0 > v.y0 + 1 && p.y1 < cardTop)
+				.sort((p, q) => q.y1 - p.y1)
+				.slice(0, 2);
+			return middle.includes(group);
+		};
+
+		const blossomsNear = (ax: number, ay: number) => {
+			const t = THEMES[themeId()];
+			if (!t?.blossoms) return [];
+			const found: Px[] = [];
+			for (let j = -4; j <= 4; j++)
+				for (let i = -4; i <= 4; i++) {
+					const c = colourAt(ax + i, ay + j);
+					if (t.blossoms.has(c)) found.push({ x: ax + i, y: ay + j, c });
+				}
+			// lone floating petals don't count, only the hanging clusters
+			const close = found.filter((p) => Math.abs(p.x - ax) <= 2 && Math.abs(p.y - ay) <= 2);
+			return close.length && found.length >= 8 ? found.filter((p) => PETALS.has(p.c)) : [];
+		};
+
+		// ---- taps ----
+		const counts: Record<string, { n: number; t: number }> = {};
+		const third = (key: string, now: number) => {
+			const c = (counts[key] ??= { n: 0, t: 0 });
+			c.n = now - c.t < 2500 ? c.n + 1 : 1;
+			c.t = now;
+			if (c.n < 3) return false;
+			c.n = 0;
+			return true;
+		};
+		const active = (kind: string) => entities.some((e) => e.kind === kind);
+		/** the koi has come at least once since the page loaded */
+		let koiSeen = false;
+
+		document.addEventListener('pointerdown', (event) => {
+			if (!touchScreen.matches || !event.isPrimary) return;
+			const target = event.target as Element | null;
+			if (target?.closest('a, button, input, textarea, select, .home-header, [data-credit]')) return;
+			const now = performance.now();
+
+			// a frog or dragonfly waiting for a tap leaves
+			const sitter = entities.find((e) => e.waiting?.());
+			if (sitter) {
+				sitter.dismiss!(now);
+				kick();
+				return;
+			}
+
+			const id = themeId();
+			if (id === 'cc01') {
+				if (third('any', now) && !active('dragonfly')) entities.push(dragonfly(now));
+				kick();
+				return;
+			}
+
+			const theme = THEMES[id];
+			const g = geom();
+			if (!theme || !g || g.smooth) return;
+			const ax = Math.floor((event.clientX * g.ratio - g.dx) / g.scale);
+			const ay = Math.floor((event.clientY * g.ratio - g.dy) / g.scale);
+			if (ax < 0 || ay < 0 || ax >= g.iw || ay >= g.ih) return;
+
+			const pad = findPad(ax, ay);
+			if (pad) {
+				entities.push(padBob(pad, now));
+				if (third('pad', now) && !active('frog')) entities.push(frog(pad, now, g, theme.ripple));
+				kick();
+				return;
+			}
+
+			const blossoms = blossomsNear(ax, ay);
+			if (blossoms.length) {
+				const n = 4 + Math.floor(Math.random() * 3);
+				for (let i = 0; i < n; i++) {
+					const p = blossoms[Math.floor(Math.random() * blossoms.length)];
+					entities.push(petal(p.x, p.y, p.c, now + i * 90));
+				}
+				kick();
+				return;
+			}
+
+			// anything else counts as water
+			entities.push(ripple(ax, ay, now, theme.ripple));
+			if (third('water', now) && !active('koi') && !active('shadow')) {
+				// once the koi has been seen, sometimes something bigger comes instead
+				entities.push(koiSeen && Math.random() < SHADOW_CHANCE ? bigShadow(ax, ay, now, g) : koi(ax, ay, now, g));
+				koiSeen = true;
+			}
+			kick();
+		});
+
+		// ---- animation loop (runs only while something is on screen) ----
+		let raf = 0;
+		let last = 0;
+		const frame = (now: number) => {
+			const dt = Math.min(0.05, (now - last) / 1000);
+			last = now;
+			const g = geom();
+			for (const c of [back, front]) {
+				const w = Math.round(c.getBoundingClientRect().width * (g?.ratio ?? devicePixelRatio));
+				const h = Math.round(c.getBoundingClientRect().height * (g?.ratio ?? devicePixelRatio));
+				if (c.width !== w || c.height !== h) {
+					c.width = w;
+					c.height = h;
+				}
+			}
+			bctx.clearRect(0, 0, back.width, back.height);
+			fctx.clearRect(0, 0, front.width, front.height);
+			if (g) {
+				// effects can add new effects while updating (a frog's splash, a pad's
+				// dip): collect those separately so the filter doesn't drop them
+				const current = entities;
+				entities = [];
+				const alive = current.filter((e) => e.update(now, dt, g));
+				entities = [...alive, ...entities];
+				entities
+					.slice()
+					.sort((a, b) => a.z - b.z)
+					.forEach((e) => {
+						if (e.layer === 'front' || !g.smooth) e.draw(now, g);
+					});
+			}
+			raf = entities.length ? requestAnimationFrame(frame) : 0;
+			if (!raf) {
+				bctx.clearRect(0, 0, back.width, back.height);
+				fctx.clearRect(0, 0, front.width, front.height);
+			}
+		};
+		const kick = () => {
+			if (raf) return;
+			last = performance.now();
+			raf = requestAnimationFrame(frame);
+		};
+	}
+</script>

@@ -172,6 +172,13 @@ const { src, focusX = 0.5, focusY = 0.5, focusXNarrow = focusX, viewNarrow, smoo
 		private ctx!: CanvasRenderingContext2D;
 		private frames: Frame[] = [];
 		private index = 0;
+		/** where the art was last drawn, in canvas (device) pixels; read by overlays */
+		layout?: { dx: number; dy: number; scale: number; iw: number; ih: number; cw: number; ch: number; smooth: boolean };
+
+		/** the frame on screen now, for overlays that sample the art's pixels */
+		get currentImage(): ImageBitmap | undefined {
+			return this.frames[this.index]?.image;
+		}
 		private elapsed = 0;
 		private last = 0;
 		private raf = 0;
@@ -258,6 +265,8 @@ const { src, focusX = 0.5, focusY = 0.5, focusXNarrow = focusX, viewNarrow, smoo
 			const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
 			const dx = Math.round(clamp(cw / 2 - fx * dw, cw - dw, 0));
 			const dy = Math.round(clamp(ch / 2 - fy * dh, ch - dh, 0));
+
+			this.layout = { dx, dy, scale, iw, ih, cw, ch, smooth };
 
 			this.ctx.imageSmoothingEnabled = smooth; // reset by canvas resizes
 			if (smooth) this.ctx.imageSmoothingQuality = 'high';

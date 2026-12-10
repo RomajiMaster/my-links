@@ -10,6 +10,7 @@
 import Base from './Base.astro';
 import HomeContent from '../components/HomeContent.astro';
 import PixelArtCanvas from '../components/PixelArtCanvas.astro';
+import PondEggs from '../components/PondEggs.astro';
 import { themes, paletteStyle, type Theme } from '../themes';
 
 interface Props {
@@ -55,6 +56,7 @@ const clientThemes = themes.map((t) => ({
 	}
 
 	<PixelArtCanvas src={`${base}/${theme.art.src}`} focusX={theme.art.focusX} focusY={theme.art.focusY} focusXNarrow={theme.art.focusXNarrow} viewNarrow={theme.art.viewNarrow} smooth={theme.art.smooth} />
+	<PondEggs />
 
 	<main class="home-shell">
 		<HomeContent />
