@@ -1376,16 +1376,17 @@
 			if (target?.closest('a, button, input, textarea, select, .home-header, [data-credit]')) return;
 			const now = performance.now();
 
-			// a frog or dragonfly waiting for a tap leaves
+			// a frog, koi or dragonfly waiting for a tap leaves. The tap still lands
+			// as usual (a ripple on the water, a pad bobbing), but summons nothing.
 			const sitter = entities.find((e) => e.waiting?.());
 			if (sitter) {
 				sitter.dismiss!(now);
 				kick();
-				return;
 			}
 
 			const id = themeId();
 			if (id === 'cc01') {
+				if (sitter) return;
 				if (third('any', now) && !active('dragonfly')) entities.push(dragonfly(now));
 				kick();
 				return;
@@ -1401,7 +1402,7 @@
 			const pad = findPad(ax, ay);
 			if (pad) {
 				entities.push(padBob(pad, now));
-				if (third('pad', now) && !active('frog')) entities.push(frog(pad, now, g, theme.ripple));
+				if (!sitter && third('pad', now) && !active('frog')) entities.push(frog(pad, now, g, theme.ripple));
 				kick();
 				return;
 			}
@@ -1419,7 +1420,7 @@
 
 			// anything else counts as water
 			entities.push(ripple(ax, ay, now, theme.ripple));
-			if (third('water', now) && !active('koi') && !active('shadow')) {
+			if (!sitter && third('water', now) && !active('koi') && !active('shadow')) {
 				// once the koi has been seen, sometimes something bigger comes instead
 				entities.push(koiSeen && Math.random() < SHADOW_CHANCE ? bigShadow(ax, ay, now, g) : koi(ax, ay, now, g));
 				koiSeen = true;
