@@ -23,14 +23,12 @@ export const links: HomeLink[] = [
 	{
 		title: 'The Relationship Library',
 		url: 'https://therelationshiplibrary.notionapps.com',
-		description: 'A library of relationship resources',
 		icon: '📚',
 		variant: 'featured',
 	},
 	{
 		title: 'Strava',
 		url: 'https://strava.app.link/uQ7axph6P3b',
-		description: 'Follow my training',
 		icon: '🚴',
 	},
 ];
