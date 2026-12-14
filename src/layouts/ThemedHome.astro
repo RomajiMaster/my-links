@@ -103,7 +103,8 @@ const clientThemes = themes.map((t) => ({
 		max-width: var(--home-max-width);
 		min-height: 100vh;
 		min-height: 100dvh;
-		margin: 0 auto;
+		/* a little room below the last card so the cards can be scrolled up and back */
+		margin: 0 auto var(--home-scroll-room);
 		padding:
 			calc(var(--space-8) + env(safe-area-inset-top))
 			calc(var(--space-4) + env(safe-area-inset-right))

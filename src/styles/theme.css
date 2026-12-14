@@ -191,6 +191,7 @@
 	--home-title-size: var(--font-size-lg);
 	--home-link-gap: var(--space-4);
 	--home-bottom-space: calc(var(--space-12) + var(--space-4)); /* room for the credit */
+	--home-scroll-room: calc(var(--space-12) + var(--space-4)); /* extra scroll below the last card */
 	--home-plate-bg: color-mix(in srgb, var(--surface-page) 82%, transparent);
 	--credit-bg: color-mix(in srgb, var(--surface-page) 78%, transparent);
 	--credit-fg: var(--text-primary);
