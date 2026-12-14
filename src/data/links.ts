@@ -9,7 +9,7 @@ export interface HomeLink {
 
 export const profile = {
 	name: 'My Links',
-	tagline: 'Hi! Here is where to find me and my projects.',
+	tagline: 'Hi! Here is where to find me\nand my projects.',
 };
 
 export const links: HomeLink[] = [
