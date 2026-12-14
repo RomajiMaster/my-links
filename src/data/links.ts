@@ -9,28 +9,26 @@ export interface HomeLink {
 
 export const profile = {
 	name: 'My Links',
-	tagline: 'Hi! Here is where to find me.',
+	tagline: 'Hi! Here is where to find me and my projects.',
 };
 
 export const links: HomeLink[] = [
 	{
-		title: 'Triathlon Training Stats',
+		title: 'Chasing One Hour',
 		url: 'https://romajimaster.github.io/triathlon-training-stats/',
-		description: 'My swim, bike and run numbers',
+		description: 'My Sprint Triathlon Training Stats',
 		icon: '🏊',
 		variant: 'featured',
 	},
 	{
 		title: 'The Relationship Library',
 		url: 'https://therelationshiplibrary.notionapps.com',
-		description: 'A library of relationship resources',
 		icon: '📚',
 		variant: 'featured',
 	},
 	{
 		title: 'Strava',
 		url: 'https://strava.app.link/uQ7axph6P3b',
-		description: 'Follow my training',
 		icon: '🚴',
 	},
 ];
