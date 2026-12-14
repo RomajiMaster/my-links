@@ -9,14 +9,14 @@ export interface HomeLink {
 
 export const profile = {
 	name: 'My Links',
-	tagline: 'Hi! Here is where to find me.',
+	tagline: 'Hi! Here is where to find me and my projects.',
 };
 
 export const links: HomeLink[] = [
 	{
 		title: 'Chasing One Hour',
 		url: 'https://romajimaster.github.io/triathlon-training-stats/',
-		description: 'My Triathlon Training Stats',
+		description: 'My Sprint Triathlon Training Stats',
 		icon: '🏊',
 		variant: 'featured',
 	},
