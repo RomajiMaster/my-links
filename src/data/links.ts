@@ -14,9 +14,9 @@ export const profile = {
 
 export const links: HomeLink[] = [
 	{
-		title: 'Triathlon Training Stats',
+		title: 'Chasing One Hour',
 		url: 'https://romajimaster.github.io/triathlon-training-stats/',
-		description: 'My swim, bike and run numbers',
+		description: 'My Triathlon Training Stats',
 		icon: '🏊',
 		variant: 'featured',
 	},
